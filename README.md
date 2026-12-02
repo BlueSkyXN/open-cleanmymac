@@ -5,7 +5,7 @@
 macOS 磁盘清理 CLI · 安装后的命令名为 **`openclean`**
 
 [![CI](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml)
-[![Version 0.24.0a4 Alpha](https://img.shields.io/badge/version-0.24.0a4_Alpha-orange)](CHANGELOG.md)
+[![Version 0.24.0a5 Alpha](https://img.shields.io/badge/version-0.24.0a5_Alpha-orange)](CHANGELOG.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![macOS](https://img.shields.io/badge/platform-macOS-111111?logo=apple&logoColor=white)](docs/PREVIEW.md)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -46,14 +46,14 @@ fail-closed，不会伪报成功。
 上图由当前 Clean TUI 的生产绘制函数生成，使用固定合成候选。更多画面见
 [docs/PREVIEW.md](docs/PREVIEW.md)。
 
-> 公开预发行版为 `0.24.0a4`。当前源码及从源码构建的包显示 `0.24.0a5.dev0`。
+> 当前 Alpha 预发行版为 `0.24.0a5`。
 > 完整范围与 JSON/Run 版本见 [Agent Runtime 当前状态](docs/AGENT_RUNTIME_STATUS.md)。
 
-未发布源码的 `scan --domain system` 和 `clean junk` 可以发现 ZCode Bash 输出。
+`scan --domain system` 和 `clean junk` 可以发现 ZCode Bash 输出。
 每个 `zcode-bash-*` 目录显示匹配日志的数量、占用和最近写入时间，以及目录下的打开句柄数。
 结果为只读诊断。
 
-当前未发布源码另为 `scan --domain ai --details` / `clean ai --details` 增加 Codex HOME
+`scan --domain ai --details` / `clean ai --details` 支持 Codex HOME
 一级材料审阅：区分 Finder 元数据、备份/示例、命名 profile、配置引用、额外资料和归属待确认项。
 只读检查有界元数据与配置中的模型路径，不将小文件或非标准名称当垃圾，不提供这些对象的清理动作。
 `scan --domain ai` / `clean ai` 还增加两类精确清理候选：静置满 24 小时的 Git 临时空骨架，
@@ -65,10 +65,10 @@ Git 一次最多检查 32768 个候选；超限保留已检查子集并阻断该
 经典 `clean/purge` 可用 `--select-file FILE` 导入精确路径/identifier 的 JSON 数组，
 支持大量目标的审阅与执行；最多 50000 项、8 MiB，沿用风险授权和逐项复核。
 Codex 的阻断原因细分为骨架缺项、HEAD 异常、已有 Git 数据、安装元数据缺失、revision/内容不同等，
-文本和 JSON 均提供原因计数。格式与操作示例见[实现说明](implementation/README.md#批量精确选择清单未发布)。
+文本和 JSON 均提供原因计数。格式与操作示例见[实现说明](implementation/README.md#批量精确选择清单)。
 
 Caskroom 是 Homebrew 为 `brew install --cask` 安装的软件保存版本文件和安装记录的目录。
-未发布源码在 developer 域新增其中的旧版本目录识别：回执、最新安装元数据、
+developer 域可识别 Caskroom 中的旧版本目录。回执、最新安装元数据、
 当前版本目录及支持的安装入口一致时，严格更低版本才可经 critical 精确选择移入同卷 Trash。
 目前支持可核实的 binary、manpage 和 shell completion 链接；其它安装类型仅报告。
 执行前重查安装状态、brew 活动和打开句柄；保留当前版本和 `.metadata` 安装记录，不调用 brew。
@@ -115,13 +115,13 @@ updater 根及同路径合并保留版本复核和 `critical` 确认；硬链接
 
 ### 安装 GitHub 预发行包
 
-`0.24.0a4` 为 Alpha，不是全功能稳定版。通过 GitHub CLI 下载 wheel 与校验文件：
+使用 GitHub CLI 下载 `0.24.0a5` 的发行包和校验文件。
 
 ```bash
-gh release download v0.24.0a4 --repo BlueSkyXN/open-cleanmymac --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
+gh release download v0.24.0a5 --repo BlueSkyXN/open-cleanmymac --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-deps ./open_cleanmymac-0.24.0a4-py3-none-any.whl
+.venv/bin/python -m pip install --no-deps ./open_cleanmymac-0.24.0a5-py3-none-any.whl
 .venv/bin/openclean --version
 .venv/bin/openclean strategy list --json
 ```
@@ -158,7 +158,7 @@ python3 -m venv .venv
 
 | 能力 | 预览 | 执行 | 当前边界 |
 |---|---|---|---|
-| 无参数主菜单 | 是 | 开发版可在审阅后授权 | Clean/Purge/Analyze 可复用刚提交的选择。公开版主菜单只预览。 |
+| 无参数主菜单 | 是 | 审阅后授权 | Clean/Purge/Analyze 可复用刚提交的选择。 |
 | 五域扫描（system / developer / ai / trash / project） | 是 | 只读 | `scan` 始终只读 |
 | `clean junk / dev / ai` | 是 | 用户态 | 默认预览；`--yes` 才执行当前选择 |
 | `clean trash` | 是 | 永久删除 | 清空内容，保留 Trash 根 |
@@ -188,11 +188,11 @@ Trash）。逐项状态、来源和有意排除项见
 ## 命令
 
 直接运行 `openclean`，TTY 下使用方向键和 Enter 进入主流程，`M` 打开 More/Cat。
-开发版的 Clean、Purge 和 Analyze 在主菜单中保留本次全屏勾选。提交完整预览后，直接回车可返回，
+Clean、Purge 和 Analyze 在主菜单中保留本次全屏勾选。提交完整预览后，直接回车可返回，
 输入 `--yes` 可执行列出的选择，含 critical 项还需输入 `!`。命令行直接调用仍按启动参数授权。
 Optimize 显示两项维护任务的可用性。非 TTY 无参数启动输出帮助。
 
-开发版的 Purge 报告搜索深度和受限目录数。达到上限时保留已发现项，返回不完整状态和退出码 1，
+Purge 报告搜索深度和受限目录数。达到上限时保留已发现项，返回不完整状态和退出码 1，
 可用 `purge PATH --max-depth N` 增加深度。Analyze 的文本报告会另列前 N 项之外的已选路径。
 ExFAT 上需要移入废纸篓的候选在扫描时标为不可执行。预览列明同卷移动即时释放的文件数据为 0 B，
 执行回执按本地卷列出操作前后可用空间的实测差值，包含同期其它活动。

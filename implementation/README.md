@@ -75,7 +75,7 @@ openclean config --update-knowledge HTTPS_URL --knowledge-public-key publisher-p
 前四条会修改文件；清空 Trash 和 Docker prune 是永久操作。验证写路径应运行
 `make preview`。
 
-## 批量精确选择清单（未发布）
+## 批量精确选择清单
 
 `clean` 和 `purge` 支持 `--select-file FILE`，读取 UTF-8 JSON 字符串数组，例如：
 
@@ -103,7 +103,7 @@ openclean clean ai --select-file targets.json --include-critical --yes --json
 它只操作 TemporaryDirectory，真实执行同卷 Trash；进程/句柄是合成空闲快照，无 ps/lsof
 子进程。输出分别记录扫描、选择、执行耗时及探测调用数，不能作为真实进程探测延迟的测量。
 
-## 后续源码的缓存保护与 Purge 说明（未发布）
+## 缓存保护与 Purge
 
 通用用户缓存与 Darwin 用户缓存先使用静态进程归属；未命中的一级 bundle-ID 型子目录
 通过系统 `mdfind -0` 查询，再核对实际 `.app/Contents/Info.plist` 的 `CFBundleIdentifier`，
@@ -237,7 +237,7 @@ Default/DawnCache（旧版名称）和根级 GrShaderCache。仅匹配精确路�
 
 ## Agent Runtime 命令面（附加）
 
-当前 `0.24.0a2` 内置 Codex 的 7 条策略及 WorkBuddy 的 1 条结构策略，均为 active/report_only，支持探测、
+当前版本内置 Codex 的 7 条策略及 WorkBuddy 的 1 条结构策略，均为 active/report_only，支持探测、
 持久化展示和计划预览，不启用生产清理动作。与经典命令和 TUI 并存。
 
 ```bash
@@ -392,7 +392,7 @@ Analyze 的公共参数、JSON schema v2、`--top` 显示截断和 critical 执�
 - `requires_privilege_bytes`：当前需要特权 helper 的占用；
 - `unsupported_bytes`：既不可执行又非特权候选的占用。
 
-开发版增加 `actionable_bytes`，与经典扫描的 `reclaimable_bytes` 一样计量可操作候选的占用。
+`actionable_bytes` 和经典扫描的 `reclaimable_bytes` 都计量可操作候选的占用。
 Clean/Purge 的 `estimated_immediate_release_bytes` 仅针对当前选择。全为同卷移动或空选择时为 0，
 选择含清空废纸篓或 Docker prune 时为 null。Analyze 在 `selection` 中返回该字段。
 经典执行回执的 `cleanup.volume_space_changes` 按 device_id 提供 `free_before_bytes`、
@@ -433,7 +433,7 @@ Purge 及 project 域的 `diagnostics` 包含 `project_search_scope`，给出 `m
 Agent 保留的 Codex Git 聚合诊断最多检查 8192 个名称候选；超限仍返回已确认子集，
 `total_count` 和容量只表示该子集，issue 为 blocking，扫描报告不完整。
 
-未发布源码的经典 `scan --domain ai` / `clean ai` 改为逐目录候选：
+经典 `scan --domain ai` / `clean ai` 按目录列出候选。
 
 - `~/.codex/.tmp/git-*`：默认 HEAD，空 objects/refs（允许普通 `.DS_Store`），所有目录和文件
   的最新 mtime/ctime 静置满 24 小时；额外文件、Git 数据、链接或不完整骨架阻断。

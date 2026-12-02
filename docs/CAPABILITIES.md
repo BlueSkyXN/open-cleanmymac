@@ -57,7 +57,7 @@ Purge 的同状态只读对比使用 MacPaw CLI 1.0.0（10000.0.2607141452）。
 各自识别的项目均未预选。这个样本中只有 OpenClean 列出了字面目录 `pycache` 和 `vendor`。
 这项对比覆盖发现与勾选，未测量删除结果。类型清单见 [官方命令说明](https://github.com/MacPaw/cleanmymac-cli/blob/599fd1cabeda2879ee2bc6ad6edfe4b0fb0d12aa/README.md#commands)。
 
-开发版在预览时标出 ExFAT 上不能执行的同卷移动并取消预选。清空废纸篓和 Docker prune
+预览时标出 ExFAT 上不能执行的同卷移动并取消预选。清空废纸篓和 Docker prune
 使用各自的执行条件。真实镜像验收通过 `acceptance.yml` 的 `exfat` 套件运行。
 
 | capability | command | status | boundary / exclusion |
@@ -102,14 +102,14 @@ Purge 的同状态只读对比使用 MacPaw CLI 1.0.0（10000.0.2607141452）。
 | WorkBuddy 个人经验结构 | `scan --domain ai` / `clean ai` / `inspect workbuddy` | `read-only` | expired 后缀、numeric Worker 整组年龄和精确 Electron 缓存；不触碰 binaries、插件、技能、会话历史；见 [经验依据](EXPERIENCE.md) |
 | 浏览器 CacheStorage 保留期 | `scan/clean junk` | `read-only` | Chrome/Brave/Edge/Comet Default/Profile 根；不读取 origin、Cookies、Login Data、IndexedDB 或整个 Profile |
 | SQLite freelist | `scan/clean ai` | `read-only` | immutable page/freelist/WAL/句柄；不 `VACUUM` 或删除数据库 |
-| Codex Git 空骨架与升级暂存 | `scan/clean ai` | `available`（未发布源码） | Git 静置 24 小时；staging 静置 7 天且为空或与配置/正式安装内容一致；critical 精确选择、同卷 Trash、运行与句柄保护；执行前复核，父容器不可选 |
-| 大批量精确选择 | `clean/purge --select-file FILE` | `available`（未发布源码） | 有界 JSON selector 数组，重扫后索引匹配；不附带默认项，任一无效目标拒绝，沿用风险授权/Trash/逐项复核 |
+| Codex Git 空骨架与升级暂存 | `scan/clean ai` | `available`（0.24.0a5 起） | Git 静置 24 小时；staging 静置 7 天且为空或与配置/正式安装内容一致；critical 精确选择、同卷 Trash、运行与句柄保护；执行前复核，父容器不可选 |
+| 大批量精确选择 | `clean/purge --select-file FILE` | `available`（0.24.0a5 起） | 有界 JSON selector 数组，重扫后索引匹配；不附带默认项，任一无效目标拒绝，沿用风险授权/Trash/逐项复核 |
 | Codex Crashpad 配对 | `scan/clean ai` | `read-only` | 仅报告无同名 dump 的 sidecar；保留配对 dump 与近期项 |
-| Codex HOME 一级材料 | `scan/clean ai --details`、TUI F | `read-only`（未发布源码） | 元数据、备份/示例、profile、配置引用、额外材料与待确认归属；不递归目录，不读正文/凭据，不把名称、小体积或未发现引用当删除证据 |
+| Codex HOME 一级材料 | `scan/clean ai --details`、TUI F | `read-only`（0.24.0a5 起） | 元数据、备份/示例、profile、配置引用、额外材料与待确认归属；不递归目录，不读正文/凭据，不把名称、小体积或未发现引用当删除证据 |
 | deleted-open 卷占用 | `scan/clean junk` | `read-only` | `lsof +L1` 字段模式、device/inode 去重和逻辑大小上限；路径只用于内存保护过滤，结果只显示进程名 |
 | Darwin updater 临时副本 | `scan/clean junk` | `read-only` | getconf 动态根、Qoder ShipIt 版本状态；固定不可执行 |
 | Darwin 临时/运行副本 | `scan/clean junk` | `read-only` | `T/X` 公开名称模式、7/14/30 天容量、进程/句柄；固定不可执行 |
-| ZCode Bash 输出 | `scan --domain system` / `clean junk` | `read-only`（未发布源码） | 当前用户 Darwin 临时目录中的已知会话输出结构。按匹配日志计量，报告目录句柄 |
+| ZCode Bash 输出 | `scan --domain system` / `clean junk` | `read-only`（0.24.0a5 起） | 当前用户 Darwin 临时目录中的已知会话输出结构。按匹配日志计量，报告目录句柄 |
 | RAM/purgeable 能力状态 | `optimize ram / purgeable` | `guarded-unavailable` | 没有已验证、安全、公开的等价执行接口 |
 | 特权系统清理 | 候选只读可见 | `external-prerequisite` | 需 native host/helper、SMAppService、签名、entitlements、安装验收 |
 | universal binary thinning | 无 | `not-implemented` | 当前不实现；修改签名/兼容性风险高 |
@@ -175,7 +175,7 @@ Default/DawnCache、根级 GrShaderCache。未采纳来源线索中的 Default/G
 `test_ai_browser_caches.py` 覆盖正反目录、进程/失败阻断、忽略、symlink、计量去重、
 JSON 预览和临时 Trash 精确执行后保留未选数据；不将隔离测试包装成真实浏览器验收。
 
-## Purge 与 Homebrew 保护增量（未发布）
+## Purge 与 Homebrew 保护
 
 - Purge 的产物名称不再单独授予资格：内部 `.git`、部署密钥文件名、Git 索引跟踪内容均阻断；
   失败/超时/预算不足不视为阴性。检查允许边界内全部祖先仓库，字面 pathspec 尊重文件系统大小写
