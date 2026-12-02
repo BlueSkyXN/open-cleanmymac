@@ -84,7 +84,7 @@ AI 浏览器补齐测试在临时 profile 中验证八个新增精确路径及�
 ```text
 open-cleanmymac · 隔离功能预览
 所有写操作均限制在 TemporaryDirectory；不会修改真实 HOME。
-PASS  version                            exit=0   openclean 0.24.0a2
+PASS  version                            exit=0   openclean 0.24.0a5
 PASS  scan-all-domains                   exit=0   隔离扫描得到 8 个候选，覆盖五域
 PASS  clean-junk-preview                 exit=0   junk 只读预览 2 个候选
 PASS  clean-dev-preview                  exit=0   dev 只读预览 2 个候选
@@ -256,7 +256,7 @@ openclean optimize purgeable --json
 - `M`：More（命令速查/Cat/返回），根菜单 `Q/Esc` 退出，次级菜单 `Q/Esc` 返回；
 - 子任务结束后按 Enter 返回原菜单；Optimize 的非零 refusal 原因保留可见；
 - Analyze 先选择家目录、当前目录、自定义目录或启动盘；取消范围选择不会扫描；
-- 主菜单只提供审阅/预览，不自动添加 `--yes`；初始化失败使用数字行式菜单；
+- 主菜单默认进入审阅。提交完整选择后可输入 `--yes` 执行，含 critical 项需再次输入 `!`。初始化失败时使用数字行式菜单。
 - 非 TTY 无参数只输出帮助，不等待键盘。
 
 ### 扫描页（clean / purge / analyze 共用）
@@ -278,7 +278,7 @@ openclean optimize purgeable --json
 - 列表 `I`：只读详情；`↑/↓` 滚动，`Esc/←` 返回，详情不改变选择；
 - 列表页头部显示全局与本分类两层已选汇总；
 - 分组页 `Enter`：进入汇总（无 `--yes` 时为“选择预览”，不写文件）；
-- `Y`：确认执行（仍要求启动命令带 `--yes`）；
+- 直接启动子命令时，`Y` 确认带 `--yes` 的执行。从主菜单提交完整预览后，也可以在结果页输入 `--yes` 执行这批选择。
 - `!`：critical 项的独立二次确认；
 - `Q`：取消。
 

@@ -21,6 +21,7 @@ from . import __version__
 from .actions.planner import execute_plan, resolve_plan
 from .analyzer import AnalyzeError, SpaceAnalysis, analyze_path
 from .cleanup import (
+    CleanupOutcome,
     CleanupReport,
     SelectionError,
     execute_cleanup,
@@ -448,13 +449,16 @@ def _record_file_review_scope(result: ScanResult, scope: dict | None) -> None:
         })
 
 
-def _print_file_review_scope(result: ScanResult) -> None:
+def _print_scan_scope(result: ScanResult) -> None:
     labels = {"argument": "本次参数", "config": "已保存配置", "default": "默认"}
     for diagnostic in result.diagnostics:
         if diagnostic.get("kind") == "file_review_scope":
             print(f"文件审阅范围（{labels.get(diagnostic['source'], '未知')}，有界递归，只读）：")
             for root in diagnostic["roots"]:
                 print(f"  {safe_text(root)}")
+        elif diagnostic.get("kind") == "project_search_scope":
+            print(f"项目搜索深度 {diagnostic['max_depth']}，"
+                  f"达到上限而跳过的目录 {diagnostic['depth_skipped_directories']} 个。")
 
 
 def _prepare_cleanup_selection(
@@ -536,6 +540,7 @@ def _resolve_cleanup_selection(
     *,
     title: str,
     mode: str = "tui",
+    menu_preview: bool = False,
 ) -> tuple[ScanResult, list[Item], bool, bool]:
     """返回结果快照、选择、是否允许执行、是否由用户取消。"""
     if mode == "tui":
@@ -557,14 +562,47 @@ def _resolve_cleanup_selection(
             if review.cancelled:
                 return result, [], False, True
             selected = list(review.selected)
+            confirmed = review.execution_confirmed if args.yes else (
+                menu_preview and review.submitted and result.complete and _authorize_menu_selection(selected)
+            )
             return (
                 with_cleanup_selection(result, selected),
                 selected,
-                review.execution_confirmed,
+                confirmed,
                 False,
             )
     marked, selected = _prepare_cleanup_selection(result, args)
     return marked, selected, args.yes, False
+
+
+def _authorize_menu_selection(selected: list[Item]) -> bool:
+    if not selected:
+        return False
+    print(f"已审阅 {len(selected)} 项")
+    for item in selected:
+        action = "永久清理" if item.domain == "trash" or item.resource_kind == "docker" else "移入同卷废纸篓"
+        print(f"  {action}  {safety_label(item.safety)}  {human(item.size)}  {safe_text(_item_location(item))}")
+    try:
+        if input("输入 --yes 执行以上选择，直接回车保留预览：").strip() != "--yes":
+            return False
+        if any(item.safety == "critical" for item in selected):
+            return input("选择含 critical 项。输入 ! 确认，直接回车取消：").strip() == "!"
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return True
+
+
+def _execute_reviewed(
+    selected: list[Item], args: argparse.Namespace, protection: IgnoreRules, menu_preview: bool,
+) -> CleanupReport:
+    if menu_preview:
+        try:
+            protection = _load_ignore_rules(args)
+        except KnowledgeBaseError as exc:
+            return CleanupReport([
+                CleanupOutcome(item, "blocked", message=f"无法复核当前保护规则：{exc}") for item in selected
+            ])
+    return execute_cleanup(selected, protection)
 
 
 def _empty_result_message(result) -> str:
@@ -766,6 +804,7 @@ def _cleanup_payload(report: CleanupReport) -> dict[str, object]:
         "selected_bytes": report.selected_bytes,
         "moved_to_trash_bytes": report.moved_bytes,
         "permanently_deleted_bytes": report.deleted_bytes,
+        "volume_space_changes": report.volume_space_changes,
         "outcomes": [
             {
                 "path": (
@@ -815,6 +854,10 @@ def _print_cleanup_summary(report: CleanupReport) -> None:
         f"永久删除计量：{human(report.deleted_bytes)}"
     )
     print("以上为操作计量，不代表磁盘可用空间净增量。")
+    for row in report.volume_space_changes:
+        delta = row["free_delta_bytes"]
+        change = "未测得" if delta is None else ("+" if delta >= 0 else "−") + human(abs(delta))
+        print(f"卷 {row['device_id']} 的可用空间变化（含同期写入）：{change}")
 
 
 def _line_menu(menu: str) -> MenuChoice:
@@ -923,7 +966,10 @@ def _run_root_menu() -> int:
                 continue
         else:
             command = actions[choice.action]
-        status = main(command)
+        if command[0] in {"clean", "purge", "analyze"}:
+            status = main(command, menu_preview=True)
+        else:
+            status = main(command)
         if status:
             print(f"{' '.join(command)} 返回退出码 {status}；请查看上述结果。", file=sys.stderr)
         if status not in {0, 1}:
@@ -970,6 +1016,7 @@ def _scan_summary(result: ScanResult) -> dict[str, object]:
         "cancelled": result.cancelled,
         "total_bytes": total,
         "potential_bytes": total,
+        "actionable_bytes": reclaimable,
         "reclaimable_bytes": reclaimable,
         "requires_privilege_bytes": result.requires_privilege_total,
         "unsupported_bytes": result.unsupported_total,
@@ -998,6 +1045,22 @@ def _print_text_totals(result: ScanResult, *, selection_label: str = "当前选�
             print(f"{safe_text(row['category'])} · 阻断原因：")
             for reason in row["block_reasons"]:
                 print(f"  {reason['count']} 项：{safe_text(reason['message'])}")
+
+
+def _immediate_release_estimate(result: ScanResult) -> int | None:
+    """同卷移动保留文件数据块，废纸篓清空与 Docker 回收量须在执行时观测。"""
+    return None if any(
+        item.preselected and (item.domain == "trash" or item.resource_kind != "filesystem")
+        for item in result.items
+    ) else 0
+
+
+def _print_release_estimate(result: ScanResult) -> None:
+    if any(item.preselected for item in result.items):
+        if _immediate_release_estimate(result) == 0:
+            print("本次选择移入同卷废纸篓，立即释放的文件数据为 0 B。")
+        else:
+            print("所选项包含永久清理操作，实际释放量须在执行后观测。")
 
 
 def _print_text_evidence(item: Item, evidence: EvidenceIndex) -> None:
@@ -1038,7 +1101,7 @@ def _print_report(
 
     cats = result.by_category()
     print("\n扫描结果 · 只读报告")
-    _print_file_review_scope(result)
+    _print_scan_scope(result)
     print("─" * 78)
     evidence = EvidenceIndex(result.diagnostics) if show_details else None
     for cat, items in sorted(cats.items(),
@@ -1080,6 +1143,7 @@ def _print_purge_report(
             "schema_version": CLI_SCHEMA_VERSION,
             "command": "purge",
             "mode": "result" if cleanup is not None else "preview",
+            "estimated_immediate_release_bytes": _immediate_release_estimate(result),
             **_scan_summary(result),
             **({"diagnostics": _diagnostic_payload(result)} if result.diagnostics or result.issues else {}),
             "preselected_bytes": result.preselected_total,
@@ -1093,8 +1157,14 @@ def _print_purge_report(
         }, redact_paths=redact_paths, path_seeds=path_seeds)
         return
 
+    _print_scan_scope(result)
     if not projects:
-        print("未发现项目构建产物。")
+        if result.cancelled:
+            print("项目扫描已取消。")
+        elif result.complete:
+            print("未发现项目构建产物。")
+        else:
+            print("项目扫描不完整，已检查范围内未发现构建产物。")
         _print_issues(result)
         return
     title = (
@@ -1120,6 +1190,7 @@ def _print_purge_report(
     print("\n" + "─" * 88)
     _print_text_totals(result)
     if cleanup is None:
+        _print_release_estimate(result)
         print("当前是只读预览；添加 --yes 才会执行当前选择。")
     else:
         _print_cleanup_summary(cleanup)
@@ -1163,6 +1234,7 @@ def _print_clean_report(
             "command": "clean",
             "category": requested_category or "all",
             "mode": "result" if cleanup is not None else "preview",
+            "estimated_immediate_release_bytes": _immediate_release_estimate(result),
             **_scan_summary(result),
             **({"diagnostics": _diagnostic_payload(result)} if result.diagnostics or result.issues else {}),
             "preselected_bytes": result.preselected_total,
@@ -1176,7 +1248,7 @@ def _print_clean_report(
         }, redact_paths=redact_paths, path_seeds=path_seeds)
         return
 
-    _print_file_review_scope(result)
+    _print_scan_scope(result)
     if not domains:
         print(_empty_result_message(result))
         _print_issues(result)
@@ -1207,6 +1279,7 @@ def _print_clean_report(
     print("\n" + "─" * 88)
     _print_text_totals(result)
     if cleanup is None:
+        _print_release_estimate(result)
         print("当前是只读预览；添加 --yes 才会执行当前选择。")
     else:
         _print_cleanup_summary(cleanup)
@@ -1323,6 +1396,7 @@ def _print_analyze_report(
             "selection": {
                 "count": len(selected),
                 "bytes": sum(item.size for item in selected),
+                "estimated_immediate_release_bytes": 0,
                 "paths": [str(item.path) for item in selected],
             },
             "cleanup": (
@@ -1368,6 +1442,12 @@ def _print_analyze_report(
             f"仅显示最大的 {len(entries)}/{len(analysis.entries)} 项；"
             "当前层级合计仍包含全部项目。"
         )
+        displayed = {entry.item.path for entry in entries}
+        hidden_selection = [item for item in selected if item.path not in displayed]
+        if hidden_selection:
+            print("已选且在显示范围之外")
+            for item in hidden_selection:
+                print(f"[x] {human(item.size):>10}  {safe_text(item.path)}")
     print(f"当前层级合计：{human(analysis.total)}")
     if cleanup is not None:
         _print_cleanup_summary(cleanup)
@@ -1376,6 +1456,7 @@ def _print_analyze_report(
             f"已选择 {len(selected)} 项，共 "
             f"{human(sum(item.size for item in selected))}；未执行。"
         )
+        print("所选文件移入同卷废纸篓时立即释放的文件数据为 0 B。")
     else:
         print("当前是只读单层视图；TTY 模式可导航、复选和 Finder reveal。")
     _print_issues(analysis)
@@ -1417,6 +1498,7 @@ def _print_space_tui_result(
     )
     if cleanup is None:
         print("未指定或未确认 --yes；没有修改文件。")
+        print("所选文件移入同卷废纸篓时立即释放的文件数据为 0 B。")
     else:
         _print_cleanup_summary(cleanup)
 
@@ -1732,6 +1814,7 @@ def _cmd_clean_finding(args) -> int:
         "complete": report.complete,
         "moved_to_trash_bytes": report.moved_bytes,
         "permanently_deleted_bytes": report.deleted_bytes,
+        "volume_space_changes": report.volume_space_changes,
         "outcomes": [
             {
                 "finding_id": r.finding_id,
@@ -1754,7 +1837,7 @@ def _cmd_clean_finding(args) -> int:
     return 0 if report.complete else 1
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     ap = CliArgumentParser(
         prog="openclean",
@@ -1907,7 +1990,7 @@ def main(argv: list[str] | None = None) -> int:
         "--max-depth",
         type=_nonnegative_int,
         default=6,
-        help="从扫描根向下识别项目的最大目录层数；默认 6",
+        help="项目发现及项目内产物搜索的最大深度，默认 6。实际跳过目录时返回不完整结果",
     )
     _add_rule_options(purge)
     _add_json_output_options(purge)
@@ -1916,12 +1999,11 @@ def main(argv: list[str] | None = None) -> int:
         "optimize",
         help="显示 ram/purgeable 能力状态；安全公开执行器尚不可用",
     )
-    optimize_sub = optimize.add_subparsers(
-        dest="optimize_cmd",
-        required=True,
-    )
+    _add_json_output_options(optimize)
+    optimize_sub = optimize.add_subparsers(dest="optimize_cmd")
     optimize_ram = optimize_sub.add_parser(
         "ram",
+        argument_default=argparse.SUPPRESS,
         help="释放 RAM（当前安全拒绝执行）",
         description=(
             "当前只提供能力探测：macOS 没有已验证的公开无特权 RAM "
@@ -1931,6 +2013,7 @@ def main(argv: list[str] | None = None) -> int:
     _add_json_output_options(optimize_ram)
     optimize_purgeable = optimize_sub.add_parser(
         "purgeable",
+        argument_default=argparse.SUPPRESS,
         help="释放 purgeable disk space（当前安全拒绝执行）",
         description=(
             "当前只提供能力探测：尚未找到可验证且安全的公开 purgeable "
@@ -2082,23 +2165,27 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.cmd == "optimize":
-        reason = (
-            "macOS 没有已验证的公开无特权 RAM 释放接口"
-            if args.optimize_cmd == "ram"
-            else "尚未找到可验证且安全的公开 purgeable space 释放接口"
-        )
+        reasons = {
+            "ram": "macOS 没有已验证的公开无特权 RAM 释放接口",
+            "purgeable": "尚未找到可验证且安全的公开 purgeable space 释放接口",
+        }
+        command = "optimize" if args.optimize_cmd is None else f"optimize {args.optimize_cmd}"
+        targets = [args.optimize_cmd] if args.optimize_cmd else list(reasons)
+        reason = "。".join(reasons[target] for target in targets)
         if args.json:
             _print_json({
                 "schema_version": CLI_SCHEMA_VERSION,
-                "command": f"optimize {args.optimize_cmd}",
+                "command": command,
                 "mode": "guard",
                 "status": "unavailable",
                 "executed": False,
                 "reason": reason,
+                **({"tasks": [{"target": target, "status": "unavailable", "executed": False, "reason": reasons[target]}
+                              for target in targets]} if args.optimize_cmd is None else {}),
             }, redact_paths=args.redact_paths, path_seeds=tuple(raw_argv))
         else:
             print(
-                f"optimize {args.optimize_cmd}：{reason}；未执行任何操作。",
+                f"{command}：{reason}；未执行任何操作。",
                 file=sys.stderr,
             )
         return 1
@@ -2216,7 +2303,7 @@ def main(argv: list[str] | None = None) -> int:
         items_result = finalize_overlapping_result(items_result)
         _record_file_review_scope(items_result, file_scope)
         if not items_result.items and not args.json:
-            _print_file_review_scope(items_result)
+            _print_scan_scope(items_result)
             print(_empty_result_message(items_result))
             _print_issues(items_result)
         else:
@@ -2393,6 +2480,7 @@ def main(argv: list[str] | None = None) -> int:
                     _clean_review_groups(result),
                     title="Clean · 扫描结果",
                     mode=clean_mode,
+                    menu_preview=menu_preview,
                 )
             )
         except SelectionError as exc:
@@ -2405,8 +2493,8 @@ def main(argv: list[str] | None = None) -> int:
         if cancelled:
             return 0
         cleanup = (
-            execute_cleanup(selected, ignore)
-            if args.yes and execution_confirmed
+            _execute_reviewed(selected, args, ignore, menu_preview)
+            if execution_confirmed
             else None
         )
         _print_clean_report(
@@ -2507,9 +2595,12 @@ def main(argv: list[str] | None = None) -> int:
             if review.cancelled:
                 return 0
             selected = list(review.selected)
+            authorized = (args.yes and review.execution_confirmed) or (
+                menu_preview and review.complete and not args.yes and _authorize_menu_selection(selected)
+            )
             cleanup = (
-                execute_cleanup(selected, ignore)
-                if args.yes and review.execution_confirmed
+                _execute_reviewed(selected, args, ignore, menu_preview)
+                if authorized
                 else None
             )
             _print_space_tui_result(selected, cleanup)
@@ -2688,6 +2779,7 @@ def main(argv: list[str] | None = None) -> int:
                     _purge_review_groups(result),
                     title="Purge · 项目构建产物",
                     mode=purge_mode,
+                    menu_preview=menu_preview,
                 )
             )
         except SelectionError as exc:
@@ -2700,8 +2792,8 @@ def main(argv: list[str] | None = None) -> int:
         if cancelled:
             return 0
         cleanup = (
-            execute_cleanup(selected, ignore)
-            if args.yes and execution_confirmed
+            _execute_reviewed(selected, args, ignore, menu_preview)
+            if execution_confirmed
             else None
         )
         _print_purge_report(

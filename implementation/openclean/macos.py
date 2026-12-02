@@ -1,9 +1,12 @@
 """macOS 运行时路径发现服务。"""
 from __future__ import annotations
 
+import ctypes
+import errno
 import fnmatch
 import os
 import stat
+import struct
 import subprocess
 import sys
 from collections.abc import Callable
@@ -283,6 +286,37 @@ def discover_darwin_user_temp(
         timeout=timeout,
     )
     return DarwinUserTempDiscovery(paths, issues)
+
+
+if sys.platform == "darwin":
+    _getattrlist = ctypes.CDLL(None, use_errno=True).getattrlist
+    _getattrlist.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong)
+    _getattrlist.restype = ctypes.c_int
+
+
+def trash_move_volume_block_reason(path: Path) -> str:
+    """通过 Darwin getattrlist 读取卷类型与独占重命名能力，全程只读。"""
+    if sys.platform != "darwin":
+        return ""
+    # sys/attr.h: ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES | ATTR_VOL_FSTYPENAME.
+    request = struct.pack("=HH5I", 5, 0, 0, 0x80120000, 0, 0, 0)
+    buffer = ctypes.create_string_buffer(256)
+    if _getattrlist(os.fsencode(path), request, buffer, len(buffer), 1) != 0:  # FSOPT_NOFOLLOW
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    # 长度、四组 capability、四组 valid，以及相对于自身的 attrreference_t。
+    length, *caps, offset, size = struct.unpack_from("=9IiI", buffer.raw)
+    reference = struct.calcsize("=9I")
+    start = reference + offset
+    if not (reference + 8 <= start < start + size <= length <= len(buffer)):
+        raise OSError(errno.EIO, "卷属性返回格式无效")
+    fs_type = buffer.raw[start:start + size].rstrip(b"\0").decode("ascii", "replace")
+    if fs_type.casefold() == "exfat":
+        return "ExFAT 卷不支持本工具移入同卷废纸篓所需的独占重命名"
+    rename_excl = 0x00080000  # VOL_CAP_INT_RENAME_EXCL, interfaces word 1
+    if caps[5] & rename_excl and not caps[1] & rename_excl:
+        return f"{fs_type} 卷不支持移入同卷废纸篓所需的独占重命名"
+    return ""
 
 
 def volume_mount_point(path: str | os.PathLike[str]) -> Path:

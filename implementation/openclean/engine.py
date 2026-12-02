@@ -740,6 +740,10 @@ def _apply_scan_guards(
 ) -> Item:
     if not item.actionable or item.resource_kind != "filesystem" or item.path is None:
         return item
+    if item.domain != "trash" and item.identity is not None:
+        move_reason = guards.move_block_reason(item.path, item.identity.device)
+        if move_reason:
+            return replace(item, actionable=False, preselected=False, action_block_reason=move_reason)
     if item.cleanup_scope == "codex-transient":
         # 专项扫描已完整判定；执行器会独立重读，扫描不重复遍历万级目录。
         return item
@@ -1090,7 +1094,20 @@ def _scan_dynamic_point_with_progress(
                     )
                 ]
             )
-        result.items = [_apply_scan_guards(item, guards, result, ctl.checkpoint) for item in result.items]
+        guarded = [_apply_scan_guards(item, guards, result, ctl.checkpoint) for item in result.items]
+        if point.scanner == "codex-storage-artifacts":
+            # 目标扫描器先生成结构统计，卷复核新增的阻断也必须反映在同次摘要中。
+            blocks: dict[str, dict[str, int]] = {}
+            for before, after in zip(result.items, guarded, strict=True):
+                if before.cleanup_scope == "codex-transient" and before.actionable and not after.actionable:
+                    reasons = blocks.setdefault(before.category, {})
+                    reasons[after.action_block_reason] = reasons.get(after.action_block_reason, 0) + 1
+            for row in result.diagnostics:
+                if row.get("kind") == "codex_transient_targets":
+                    for message, count in blocks.get(row["category"], {}).items():
+                        row["actionable_count"] -= count
+                        row["block_reasons"].append({"code": "trash_move_unavailable", "message": message, "count": count})
+        result.items = guarded
         if result.cancelled:
             # 专项扫描器已经保存了完成的对象，不再通过检查点丢弃部分结果。
             progress.cancel()
@@ -1707,13 +1724,12 @@ def _discover_project_roots(
     result: ScanResult,
     max_depth: int,
     include_unmarked_roots: bool,
+    depth_skips: set[Path],
     progress: TaskProgress | None = None,
 ) -> set[Path]:
     projects: set[Path] = set()
 
     def visit(directory: Path, depth: int, is_search_root: bool) -> None:
-        if depth > max_depth:
-            return
         ctl.checkpoint()
         if progress is not None:
             progress.advance()
@@ -1733,6 +1749,9 @@ def _discover_project_roots(
             _append_dataless_issue(
                 result.issues, facts.path, "project-discovery"
             )
+            return
+        if depth > max_depth:
+            depth_skips.add(facts.path)
             return
 
         entries = _directory_entries(facts.path, result, "project-discovery")
@@ -1807,6 +1826,9 @@ def scan_project_artifacts(
     reference_time = time.time() if now is None else now
     preselect_seconds = preselect_age_days * 24 * 60 * 60
     guards = _scan_guard_context(ignore)
+    depth_skips: set[Path] = set()
+    scope = {"kind": "project_search_scope", "max_depth": max_depth, "depth_skipped_directories": 0}
+    result.diagnostics.append(scope)
     discovery_progress.start()
     try:
         project_roots = _discover_project_roots(
@@ -1816,9 +1838,11 @@ def scan_project_artifacts(
             result,
             max_depth,
             include_unmarked_roots,
+            depth_skips,
             discovery_progress,
         )
     except Cancelled:
+        scope["depth_skipped_directories"] = len(depth_skips)
         result.cancelled = True
         discovery_progress.cancel()
         progress.cancel()
@@ -1830,8 +1854,6 @@ def scan_project_artifacts(
         discovery_progress.complete()
 
     def walk_project(project_root: Path, directory: Path, depth: int) -> None:
-        if depth > max_depth:
-            return
         ctl.checkpoint()
         artifact_progress.advance()
         facts = _inspect_path(
@@ -1850,6 +1872,9 @@ def scan_project_artifacts(
             _append_dataless_issue(
                 result.issues, facts.path, "project-artifacts"
             )
+            return
+        if depth > max_depth:
+            depth_skips.add(facts.path)
             return
 
         entries = _directory_entries(facts.path, result, "project-artifacts")
@@ -1996,6 +2021,13 @@ def scan_project_artifacts(
         raise
     else:
         artifact_progress.complete()
+    scope["depth_skipped_directories"] = len(depth_skips)
+    if depth_skips:
+        result.issues.append(ScanIssue(
+            code="project_depth_limit", task="project-discovery",
+            message=f"项目扫描深度上限 {max_depth}，有 {len(depth_skips)} 个目录分支未完整搜索。"
+                    "可用 purge --max-depth N 扩大范围。",
+        ))
     result.items.sort(key=lambda item: (str(item.project_root), str(item.path)))
     return _deduplicate_hardlinks(result)
 

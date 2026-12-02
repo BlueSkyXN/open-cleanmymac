@@ -66,7 +66,9 @@ openclean large ~/Downloads --min-size 100MiB --top 50 --json
 | 内容 | 判读规则 |
 |---|---|
 | `potential_bytes` | 本次发现的物理占用。 |
-| `reclaimable_bytes` | 清理域中当前 `actionable=true` 候选的占用；`analyze` 固定为 `0`，也不代表已经释放。 |
+| `reclaimable_bytes` | 清理域中可执行候选的占用，`actionable_bytes` 提供同一计量。Analyze 的可回收量固定为 0。 |
+| `estimated_immediate_release_bytes` | 当前选择全为同卷移动时为 0。含永久清理时为 null。 |
+| `cleanup.volume_space_changes` | 执行前后的各本机卷可用空间及差值，负值表示同期可用空间减少。 |
 | `requires_privilege_bytes` | 需要尚未实现的特权 helper，只能报告。 |
 | `unsupported_bytes` | 当前明确不支持执行的占用。 |
 | `complete`、`issues` | `complete=true` 仍需检查全部 `issues`；有 blocking issue 时不得宣称扫描完整。 |

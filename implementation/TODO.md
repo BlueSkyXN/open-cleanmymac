@@ -5,7 +5,7 @@
 [安全](../SECURITY.md) · [规格索引](../specs/_index.md) ·
 [实现说明](README.md)
 
-当前版本：`openclean 0.24.0a4`，对齐 CleanMyMac CLI v1.0.0 Public Beta 的公开命令面。
+当前 Alpha 预发行版为 `0.24.0a5`。对标 CleanMyMac CLI v1.0.0 Public Beta。
 本清单只保留尚未完成或需要外部验收的工作。已完成功能以
 [docs/CAPABILITIES.md](../docs/CAPABILITIES.md)、CHANGELOG 和 exact-head CI 为准。
 CleanMyMac Desktop 的应用卸载、恶意软件扫描等不是本项目 CLI 对齐目标。
@@ -212,8 +212,8 @@ SIGINT 在任务提交及等待两个阶段都先传播取消再收尾，有限�
   退出应用不保证解锁，重启也不保证净释放。
 - 验收发现（ExFAT，2026-09-28）：同卷 Trash 的独占 rename 在 ExFAT 卷返回
   `[Errno 45] Operation not supported`，移动被 fail-closed 拒绝且源文件完好——ExFAT 外置盘上的
-  清理当前不可用。后续需单独决策策略：扫描期给出明确不可执行原因、或另立显式授权的删除路径；
-  不为绕过该限制放宽 rename 安全语义。
+  普通清理当前不可用。扫描阶段标明该原因并取消预选，执行阶段重新检查卷能力。
+  真实卷行为以相应提交的 `exfat` 验收日志为准。
 - Purge/Homebrew 内容保护已有临时目录回归；真实 Homebrew 并发与特殊卷（case-sensitive APFS、
   ExFAT、外置 `.Trashes`）、真实 Zig/Xcode 构建产物与 APFS Unicode 规范化验收由 `acceptance.yml`
   在一次性 macOS runner 上执行，结果以对应运行日志为准。用户机器上的 Homebrew 及 worktree

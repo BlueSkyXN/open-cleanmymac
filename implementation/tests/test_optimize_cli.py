@@ -14,6 +14,15 @@ IMPLEMENTATION_ROOT = Path(__file__).resolve().parents[1]
 
 
 class OptimizeCommandTests(unittest.TestCase):
+    def test_bare_optimize_reports_both_unavailable_tasks(self) -> None:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(main(["optimize", "--json"]), 1)
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result["command"], "optimize")
+        self.assertEqual([task["target"] for task in result["tasks"]], ["ram", "purgeable"])
+        self.assertTrue(all(not task["executed"] for task in result["tasks"]))
+
     def test_ram_surface_refuses_without_running_an_executor(self) -> None:
         stderr = io.StringIO()
 

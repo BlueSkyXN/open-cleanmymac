@@ -203,6 +203,8 @@ class CleanupOutcome:
 @dataclass
 class CleanupReport:
     outcomes: list[CleanupOutcome] = field(default_factory=list)
+    # 实际观测到的整卷变化，可能为负，也包含同期其它进程的活动。
+    volume_space_changes: list[dict[str, int | None]] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -575,6 +577,10 @@ def _audit_item(
         )
     if item.identity is not None and facts.identity != item.identity:
         raise CleanupSafetyError(f"候选 inode 已变化：{path}")
+    if item.domain != "trash":
+        move_reason = guards.move_block_reason(path, stat_result.st_dev)
+        if move_reason:
+            raise CleanupSafetyError(move_reason)
     _validate_startup_item(item, path)
     if stat.S_ISDIR(stat_result.st_mode):
         _audit_descendants(path, stat_result.st_dev, protection, uid)
@@ -1232,6 +1238,21 @@ def _prune_docker_item(
     )
 
 
+def _volume_available(path: Path, device: int) -> int | None:
+    """在同一个目录 fd 上核对设备并读取当前用户可用空间。"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(fd).st_dev != device:
+                return None
+            stats = os.fstatvfs(fd)
+            return stats.f_bavail * stats.f_frsize
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+
+
 def execute_cleanup(
     items: Iterable[Item],
     protection: Predicate,
@@ -1286,6 +1307,11 @@ def execute_cleanup(
         lambda path: trash_directory_for(path, home=home, uid=uid)
     )
     report = CleanupReport()
+    volume_paths: dict[int, Path] = {}
+    for item in selected:
+        if item.resource_kind == "filesystem" and item.identity is not None and item.path is not None:
+            volume_paths.setdefault(item.identity.device, item.path.parent)
+    before = {device: _volume_available(path, device) for device, path in volume_paths.items()}
     for item in selected:
         try:
             if item.resource_kind == "docker":
@@ -1331,4 +1357,11 @@ def execute_cleanup(
                 message=str(exc),
             )
         report.outcomes.append(outcome)
+    for device, path in volume_paths.items():
+        after = _volume_available(path, device)
+        initial = before[device]
+        report.volume_space_changes.append({
+            "device_id": device, "free_before_bytes": initial, "free_after_bytes": after,
+            "free_delta_bytes": after - initial if initial is not None and after is not None else None,
+        })
     return report
