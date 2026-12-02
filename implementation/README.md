@@ -329,7 +329,8 @@ JSON schema v2 新增 `command=large`，已有命令格式不变。`items` 复�
 JSON、管道、`--no-interactive` 和任何参数化选择 flag 不打开 TUI；`--interactive`
 显式要求全屏界面，需要 stdin/stdout 均连接终端，且不能与 `--json` 或参数化选择
 组合（冲突在扫描前以 `invalid_mode_options` 拒绝，exit 2）。TUI 的选择只是选择；
-实际执行仍要求启动命令带 `--yes`，并在汇总页再次按 `Y`。模式矩阵与集中路由见
+直接启动子命令时，执行要求 `--yes` 并在全屏汇总页按 `Y`。从主菜单进入时也可在提交完整预览后
+输入 `--yes` 执行原勾选，critical 另需输入 `!`。按回车或取消只提交预览。模式矩阵与集中路由见
 [docs/MODES.md](../docs/MODES.md)；快捷键见 [docs/PREVIEW.md](../docs/PREVIEW.md)。
 
 扫描页在 clean/purge/analyze 间复用同一交互：`Space` 请求暂停/继续（“已暂停”只在实际
@@ -390,6 +391,16 @@ Analyze 的公共参数、JSON schema v2、`--top` 显示截断和 critical 执�
   固定为 `0`，因为空间占用本身不等于垃圾；
 - `requires_privilege_bytes`：当前需要特权 helper 的占用；
 - `unsupported_bytes`：既不可执行又非特权候选的占用。
+
+开发版增加 `actionable_bytes`，与经典扫描的 `reclaimable_bytes` 一样计量可操作候选的占用。
+Clean/Purge 的 `estimated_immediate_release_bytes` 仅针对当前选择。全为同卷移动或空选择时为 0，
+选择含清空废纸篓或 Docker prune 时为 null。Analyze 在 `selection` 中返回该字段。
+经典执行回执的 `cleanup.volume_space_changes` 按 device_id 提供 `free_before_bytes`、
+`free_after_bytes` 和可为负数的 `free_delta_bytes`，读数不可用时为 null。远端 Docker 不归入本机卷。
+
+Purge 及 project 域的 `diagnostics` 包含 `project_search_scope`，给出 `max_depth` 和
+`depth_skipped_directories`。任一搜索阶段因深度上限跳过目录时返回 `project_depth_limit`、
+`complete=false` 和退出码 1，同一路径只计一次。不可访问时另报具体原因。
 
 `scan` 额外返回 `command`、`mode` 和 `requested_domains`。`analyze` 返回 `top`、
 `truncated`、`entry_count_total`、`entry_count_returned`。已枚举的 Analyze 子项在计量前消失时，

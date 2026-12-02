@@ -16,7 +16,7 @@ from .application_ownership import (
 from .caskroom import CaskScanCache, CaskVersionState, assess_cask_path, caskroom_roots
 from .codex_artifacts import CodexArtifactContext, PROCESS_MARKERS as CODEX_PROCESS_MARKERS, transient_relation
 from .filesystem import lstat_retry, scandir_entries
-from .macos import filesystem_name_matches, filesystem_relative_parts, scan_symlink_anchor
+from .macos import filesystem_name_matches, filesystem_relative_parts, scan_symlink_anchor, trash_move_volume_block_reason
 from .models import FileFacts, normalize_path
 from .predicates import Predicate, ProtectionGate
 from .processes import (OpenFileDetectionError, OpenFileSnapshot, ProcessDetectionError,
@@ -78,6 +78,17 @@ class CleanupGuardContext:
         self.capture_open_files = capture_open_files or capture_open_file_snapshot
         self._codex_context: CodexArtifactContext | None = None
         self._codex_lock = threading.Lock()
+        self._volume_move_reasons: dict[int, str] = {}
+        self._volume_lock = threading.Lock()
+
+    def move_block_reason(self, path: Path, device: int) -> str:
+        with self._volume_lock:
+            if device not in self._volume_move_reasons:
+                try:
+                    self._volume_move_reasons[device] = trash_move_volume_block_reason(path)
+                except OSError as exc:
+                    return f"无法核实卷的废纸篓移动能力：{exc.strerror}"
+            return self._volume_move_reasons[device]
 
     def _probe(self, path: Path) -> FileFacts | None:
         anchor = scan_symlink_anchor(path, home=self.home)

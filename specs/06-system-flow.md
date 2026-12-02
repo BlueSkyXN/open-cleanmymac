@@ -95,9 +95,10 @@ REQ-FLOW-003a：经典 clean/purge 的 `--select-file FILE` 读取非空 UTF-8 J
 VAL-FLOW-003a：`test_selection_file.py` 覆盖格式/边界/互斥、TTY 路由、精确选择、无授权预览、
 临时 Trash、无效清单拒绝和两万个 selector；索引匹配保持同路径诊断与普通候选的原有歧义语义。
 
-REQ-FLOW-004：不带 `--yes` 的 clean/purge/analyze 不修改候选。
+REQ-FLOW-004：独立调用 clean/purge/analyze 时，没有 `--yes` 参数只预览。
 TUI 有 `--yes` 仍需汇总确认；critical 保留二次确认。
-根菜单不自动传 `--yes`，因此进入菜单不是清理授权。
+从主菜单提交完整的全屏预览后，可输入字面值 `--yes` 执行刚审阅的对象。critical 还需输入
+`!`。空选择、取消、扫描不完整与文本回退均结束于预览。执行前重读保护规则并复核原对象身份。
 Agent `--finding` 可重复，但必须属于指定 Run；风险 flag 不代替执行授权。
 
 VAL-FLOW-003/004：选择测试证明未选项保留；无授权/取消/缺风险确认不执行。

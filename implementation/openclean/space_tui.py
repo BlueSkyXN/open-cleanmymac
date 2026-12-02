@@ -291,7 +291,7 @@ def _draw_confirmation(
     if allow_execution:
         message = "按 Y 确认移动到同卷废纸篓；Esc 返回；Q 取消。"
     else:
-        message = "未指定 --yes，不会写文件。按 Enter 输出选择预览；Esc 返回。"
+        message = "按 Enter 提交选择预览，Esc 返回修改。"
     draw_footer(screen, message)
     screen.refresh()
 

@@ -194,8 +194,9 @@ class ConfigAndRootCliTests(unittest.TestCase):
             events.append(("menu", menu))
             return choices.pop(0)
 
-        def dispatch(command):
+        def dispatch(command, *, menu_preview=False):
             self.assertEqual(events[-1][0], "menu")
+            self.assertEqual(menu_preview, command[0] in {"clean", "purge", "analyze"})
             events.append(("command", command))
             return 0
 
@@ -208,7 +209,7 @@ class ConfigAndRootCliTests(unittest.TestCase):
                 mock.patch("openclean.cli.main", side_effect=dispatch) as command, \
                 mock.patch("builtins.input", side_effect=pause) as wait:
             self.assertEqual(_run_root_menu(), 0)
-        self.assertEqual(command.call_args_list, [mock.call(args) for args in expected])
+        self.assertEqual([call.args[0] for call in command.call_args_list], expected)
         self.assertEqual(wait.call_count, len(expected))
         self.assertIn(("menu", "more"), events)
         self.assertIn(("menu", "optimize"), events)
@@ -257,7 +258,7 @@ class ConfigAndRootCliTests(unittest.TestCase):
                         mock.patch.object(Path, "home", return_value=root), \
                         mock.patch.object(Path, "cwd", return_value=root):
                     self.assertEqual(_run_root_menu(), 0)
-                command.assert_called_once_with(["analyze", str(expected)])
+                command.assert_called_once_with(["analyze", str(expected)], menu_preview=True)
 
     def test_purge_scope_dispatches_only_selected_worktree_and_no_execution(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -276,7 +277,7 @@ class ConfigAndRootCliTests(unittest.TestCase):
                         mock.patch("builtins.input", side_effect=answers), \
                         mock.patch.object(Path, "home", return_value=root):
                     self.assertEqual(_run_root_menu(), 0)
-                command.assert_called_once_with(["purge", str(target)])
+                command.assert_called_once_with(["purge", str(target)], menu_preview=True)
 
     def test_claude_project_scope_cancel_or_missing_does_not_fall_back_to_home(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -305,7 +306,7 @@ class ConfigAndRootCliTests(unittest.TestCase):
                     mock.patch("openclean.cli.main", return_value=0) as command, \
                     mock.patch("builtins.input", side_effect=[str(custom), ""]):
                 self.assertEqual(_run_root_menu(), 0)
-            command.assert_called_once_with(["purge", str(custom)])
+            command.assert_called_once_with(["purge", str(custom)], menu_preview=True)
 
     def test_missing_worktree_or_empty_custom_purge_scope_does_not_scan(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -46,7 +46,7 @@ fail-closed，不会伪报成功。
 上图由当前 Clean TUI 的生产绘制函数生成，使用固定合成候选。更多画面见
 [docs/PREVIEW.md](docs/PREVIEW.md)。
 
-> 当前版本 `0.24.0a4`：经典功能保留；Codex/WorkBuddy 专项 inspect 只读与计划预览可用，生产策略动作未启用。
+> 公开预发行版为 `0.24.0a4`。当前源码及从源码构建的包显示 `0.24.0a5.dev0`。
 > 完整范围与 JSON/Run 版本见 [Agent Runtime 当前状态](docs/AGENT_RUNTIME_STATUS.md)。
 
 未发布源码的 `scan --domain system` 和 `clean junk` 可以发现 ZCode Bash 输出。
@@ -158,7 +158,7 @@ python3 -m venv .venv
 
 | 能力 | 预览 | 执行 | 当前边界 |
 |---|---|---|---|
-| 无参数主菜单 | 是 | 否 | Clean/Purge/Analyze/Optimize/Config；`M` More，`Q` 退出；初始化失败退回行式菜单 |
+| 无参数主菜单 | 是 | 开发版可在审阅后授权 | Clean/Purge/Analyze 可复用刚提交的选择。公开版主菜单只预览。 |
 | 五域扫描（system / developer / ai / trash / project） | 是 | 只读 | `scan` 始终只读 |
 | `clean junk / dev / ai` | 是 | 用户态 | 默认预览；`--yes` 才执行当前选择 |
 | `clean trash` | 是 | 永久删除 | 清空内容，保留 Trash 根 |
@@ -188,8 +188,14 @@ Trash）。逐项状态、来源和有意排除项见
 ## 命令
 
 直接运行 `openclean`，TTY 下使用方向键和 Enter 进入主流程，`M` 打开 More/Cat。
-子任务结束后按 Enter 返回菜单。主菜单只进入审阅/预览，不自动附加 `--yes`；
-Optimize 显示不可用原因，不执行维护。非 TTY 无参数启动仍只输出帮助。
+开发版的 Clean、Purge 和 Analyze 在主菜单中保留本次全屏勾选。提交完整预览后，直接回车可返回，
+输入 `--yes` 可执行列出的选择，含 critical 项还需输入 `!`。命令行直接调用仍按启动参数授权。
+Optimize 显示两项维护任务的可用性。非 TTY 无参数启动输出帮助。
+
+开发版的 Purge 报告搜索深度和受限目录数。达到上限时保留已发现项，返回不完整状态和退出码 1，
+可用 `purge PATH --max-depth N` 增加深度。Analyze 的文本报告会另列前 N 项之外的已选路径。
+ExFAT 上需要移入废纸篓的候选在扫描时标为不可执行。预览列明同卷移动即时释放的文件数据为 0 B，
+执行回执按本地卷列出操作前后可用空间的实测差值，包含同期其它活动。
 
 `0.24.0a4` 的 Analyze 从主菜单进入时先选择家目录、当前目录、自定义目录或启动盘；
 直接运行 `openclean analyze` 仍默认 `/`。扫描立即显示工作状态，`Q` 取消审阅、`Ctrl-C`

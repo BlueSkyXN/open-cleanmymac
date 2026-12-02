@@ -66,7 +66,7 @@ MENU_ITEMS = {
     ),
 }
 MENU_TITLES = {
-    "root": "openclean · 主菜单（审阅/预览，不执行清理）",
+    "root": "openclean · 主菜单",
     "more": "openclean · More",
     "analyze_scope": "Analyze · 选择分析范围",
     "purge_scope": "Purge · 选择项目范围",
@@ -504,7 +504,7 @@ def _draw_confirmation(
     if allow_execution:
         message = "按 Y 确认执行；按 N/Esc 返回；按 Q 取消。"
     else:
-        message = "本次未指定 --yes，只会输出选择预览。按 Enter 继续，Esc 返回。"
+        message = "按 Enter 提交选择预览，Esc 返回修改。"
     footer = draw_footer(screen, message)
     warnings = [line for warning in ("普通项进入同卷 Trash。", "Trash/Docker prune 是永久删除操作。")
                 for line in wrap_cells(warning, width - 2)]

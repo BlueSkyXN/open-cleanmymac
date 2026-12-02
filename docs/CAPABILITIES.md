@@ -51,6 +51,15 @@ OpenClean 的实现与验收要求见 [00](../specs/00-architecture.md)、
 Desktop 应用卸载、恶意软件扫描等有意不进入本 CLI 对齐范围。Cat 为原创彩蛋，不计入平替声明。
 上述测试文件是验证入口，不是对当前工作区或真实环境已通过的声明。
 
+Purge 的同状态只读对比使用 MacPaw CLI 1.0.0（10000.0.2607141452）。两个带
+`package.json` 的项目各放置公开命令表列出的 12 类产物，每类含一个 12 KiB 普通文件。
+8 天旧的一组，MacPaw 识别并预选 10 项，OpenClean 识别并预选 12 项。1 天新的一组，两者对
+各自识别的项目均未预选。这个样本中只有 OpenClean 列出了字面目录 `pycache` 和 `vendor`。
+这项对比覆盖发现与勾选，未测量删除结果。类型清单见 [官方命令说明](https://github.com/MacPaw/cleanmymac-cli/blob/599fd1cabeda2879ee2bc6ad6edfe4b0fb0d12aa/README.md#commands)。
+
+开发版在预览时标出 ExFAT 上不能执行的同卷移动并取消预选。清空废纸篓和 Docker prune
+使用各自的执行条件。真实镜像验收通过 `acceptance.yml` 的 `exfat` 套件运行。
+
 | capability | command | status | boundary / exclusion |
 |---|---|---|---|
 | 五项主菜单 | 无参数 TTY | `available` | 方向键/Enter、More（命令速查/Cat）、Optimize 原因展示；子任务后暂停返回；初始化失败退回行式菜单；不附加 `--yes` |

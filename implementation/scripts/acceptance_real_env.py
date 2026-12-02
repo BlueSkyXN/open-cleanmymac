@@ -462,23 +462,12 @@ def suite_exfat() -> None:
         age_tree(project)
         result = scan_project_artifacts([project])
         item, = result.items
-        check(item.actionable, "exfat-artifact-actionable", item.action_block_reason)
+        check(not item.actionable and not item.preselected, "exfat-blocked-in-preview")
+        check("独占重命名" in item.action_block_reason, "exfat-preview-reason", item.action_block_reason)
         check(result.complete, "exfat-scan-complete")
-        selected = select_cleanup_items(result.items)
-        check(len(selected) == 1, "exfat-selection-size", str(len(selected)))
-        (mount / ".Trashes").mkdir(exist_ok=True)
-        report = execute_cleanup(selected, IgnoreRules(), home=Path.home())
-        outcome = report.outcomes[0]
-        if outcome.status == "moved_to_trash":
-            check(not payload.exists() and outcome.destination is not None,
-                  "exfat-moved", str(outcome.destination))
-            print("INFO exfat-trash：成功移动到 ExFAT 卷 .Trashes（分支：moved）")
-        else:
-            check(payload.exists(), "exfat-fail-closed-source-intact",
-                  outcome.status + "：" + outcome.message[:160])
-            check(not (Path.home() / ".Trash/node_modules").exists(), "exfat-home-untouched")
-            print(f"INFO exfat-trash：当前实现拒绝在 ExFAT 上移动（分支：{outcome.status}，"
-                  f"{outcome.message[:160]}）")
+        check(not select_cleanup_items(result.items), "exfat-selection-empty")
+        report = execute_cleanup([item], IgnoreRules(), home=Path.home())
+        check(report.outcomes[0].status == "blocked" and payload.exists(), "exfat-source-intact")
     finally:
         if mount is not None:
             _detach_volume(mount)
@@ -486,7 +475,7 @@ def suite_exfat() -> None:
             candidate = Path(str(image) + suffix)
             if candidate.exists():
                 candidate.unlink()
-    print("ACCEPT exfat：ExFAT 卷扫描与安全语义通过（移动分支见上方 INFO）")
+    print("ACCEPT exfat：在预览中排除了不支持的同卷移动，源文件完好")
 
 
 def suite_unicode() -> None:
