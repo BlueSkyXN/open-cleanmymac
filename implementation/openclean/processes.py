@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
 from collections.abc import Callable, Iterable
@@ -39,6 +40,13 @@ def _alternate_var_folders_path(path: str) -> str | None:
     return None
 
 
+_REVIEW_COMMAND = re.compile(
+    r"^(?:(?:\S*/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+['\"]?(?:exec\s+)?)?"
+    r"(?:(?:\S*/)?python[\d.]*\s+(?:-[beiosu]+\s+)*(?:-m\s+)?)?"
+    r"(?:\S*/)?openclean(?:\.cli|_cli\.py)?\s+(?:scan|clean|purge|analyze|large|inspect|show)(?=\s|$)"
+)
+
+
 @dataclass(frozen=True)
 class ProcessSnapshot:
     commands: tuple[str, ...]
@@ -52,8 +60,18 @@ class ProcessSnapshot:
         matches = []
         for command in self.commands:
             folded = command.casefold()
-            if any(marker in folded for marker in normalized):
-                matches.append(command)
+            if not any(marker in folded for marker in normalized):
+                continue
+            # 上级 shell 和其它审阅进程的目标参数不是运行证据。保留浏览器
+            # --user-data-dir、解释器脚本路径和无法可靠解析的启动命令。
+            review = _REVIEW_COMMAND.match(folded)
+            if (review and not any(marker in review[0] for marker in normalized)
+                    and not any(c in folded for c in ";&|\n$`<>()")
+                    and "--user-data-dir" not in folded):
+                continue
+            if folded.split(maxsplit=1)[0] in {"/bin/ls", "/bin/cat", "/usr/bin/grep", "/usr/bin/stat"}:
+                continue
+            matches.append(command)
         return tuple(matches)
 
     def any_running(self, markers: Iterable[str]) -> bool:
@@ -247,7 +265,7 @@ def capture_process_snapshot(
 ) -> ProcessSnapshot:
     """通过 macOS `ps` 获取命令行，不读取进程内存或环境变量。"""
     run = runner or subprocess.run
-    command = ["/bin/ps", "-axo", "command="]
+    command = ["/bin/ps", "-axo", "pid=,command="]
     try:
         completed = run(
             command,
@@ -267,13 +285,19 @@ def capture_process_snapshot(
         raise ProcessDetectionError(
             message or f"ps 退出码 {completed.returncode}"
         )
-    return ProcessSnapshot(
-        commands=tuple(
-            line.strip()
-            for line in completed.stdout.splitlines()
-            if line.strip()
-        )
-    )
+    commands = []
+    own_pid = str(os.getpid())
+    for line in completed.stdout.splitlines():
+        parts = line.split(maxsplit=1)
+        if not parts:
+            continue
+        if len(parts) == 2 and parts[0].isdecimal():
+            if parts[0] != own_pid:
+                commands.append(parts[1].strip())
+        else:
+            # 无法分离 PID 时保留整行，避免漏掉正在运行的工具。
+            commands.append(line.strip())
+    return ProcessSnapshot(tuple(commands))
 
 
 def capture_open_file_snapshot(
