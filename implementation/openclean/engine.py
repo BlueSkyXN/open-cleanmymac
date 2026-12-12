@@ -24,7 +24,7 @@ from .cleanup_guards import CleanupGuardContext
 from .docker import scan_docker_resources
 from .caskroom import CaskScanCache, scan_caskroom_versions
 from .downloads import scan_downloads
-from .filesystem import filesystem_id_retry, lstat_retry, scandir_entries
+from .filesystem import entry_stamp, filesystem_id_retry, lstat_retry, scandir_entries
 from .knowledge_base import KnowledgeBase
 from .macos import (
     discover_darwin_user_cache,
@@ -149,6 +149,7 @@ class _DirectoryMeasurement:
     latest_mtime: float = 0.0
     excluded_paths: int = 0
     cross_device_paths: int = 0
+    descendant_stamp: int = 0
 
 
 @dataclass(frozen=True)
@@ -282,6 +283,7 @@ def _measure_dir(
                 ):
                     measurement.excluded_paths += 1
                     continue
+                measurement.descendant_stamp ^= entry_stamp(facts.path, facts.stat)
                 if stat.S_ISLNK(facts.stat.st_mode):
                     continue
                 if (
@@ -813,6 +815,7 @@ def _scan_point(
                 on_path(facts.path)
             hardlinks: dict[tuple[int, int], tuple[int, int]] = {}
             is_cloud_file = facts.is_probable_cloud_placeholder
+            stamp = entry_stamp(facts.path, facts.stat)
             if is_cloud_file:
                 logical_size = (
                     facts.logical_size if stat.S_ISREG(facts.stat.st_mode) else 0
@@ -837,6 +840,7 @@ def _scan_point(
                     on_path=on_path,
                 )
                 size = measurement.size
+                stamp ^= measurement.descendant_stamp
                 logical_size = measurement.logical_size
                 allocated_size = measurement.allocated_size
                 cloud_file_count = measurement.cloud_file_count
@@ -937,6 +941,7 @@ def _scan_point(
                         domain=sp.domain,
                         path_source=candidate.path_source,
                         requires_explicit_selection=exact,
+                        _review_stamp=stamp,
                         running_process_markers=sp.running_process_markers,
                         cleanup_scope=(
                             "darwin-user-cache"
@@ -1145,6 +1150,8 @@ def scan_domains(domains: list[str], ctl: Control | None = None,
         if file_roots is not None and d == "system":
             domain_points = [replace(p, paths=tuple(str(root) for root in file_roots))
                              if p.scanner == "downloads" else p for p in domain_points]
+        if d == "trash" and len(domains) > 1:
+            domain_points = [replace(p, requires_explicit_selection=True) for p in domain_points]
         dynamic_trash_points = [
             point for point in domain_points if point.category == "废纸篓"
         ]
@@ -1981,6 +1988,7 @@ def scan_project_artifacts(
                     identity=child_facts.identity,
                     project_root=project_root,
                     artifact_name=artifact_name,
+                    _review_stamp=entry_stamp(child_facts.path, child_facts.stat) ^ measurement.descendant_stamp,
                     latest_mtime=latest_mtime,
                     age_days=age_days,
                     preselected=preselected,

@@ -24,7 +24,9 @@ from .cleanup import (
     CleanupOutcome,
     CleanupReport,
     SelectionError,
+    batch_conflict,
     execute_cleanup,
+    incomplete_scan_block_reason,
     select_cleanup_items,
     with_cleanup_selection,
 )
@@ -60,7 +62,7 @@ from .runtime.run_store import RunStore, finding_to_dict, default_run_store_dir
 from .scan_tui import ScanScreenFailure, start_scan_screen
 from .scanpoints import DOMAINS
 from .selection_file import SelectionFileError, load_selection_file
-from .space_tui import SpaceTUIUnavailable, review_space
+from .space_tui import SpaceReviewResult, SpaceTUIUnavailable, review_space
 from .terminal_ui import pad_cells, safe_text, safety_label
 from .strategies.registry import StrategyRegistry, pack_hash
 from .tui import (
@@ -334,21 +336,20 @@ def _add_cleanup_execution_options(parser: argparse.ArgumentParser) -> None:
         "--all",
         dest="select_all_safe",
         action="store_true",
-        help="选择全部可执行 safe 项，包括默认未选择项",
+        help="选择允许批选的 safe 项，包括默认未选择项",
     )
     parser.add_argument(
         "--include-confirm",
         action="store_true",
         help=(
-            "无 --select 时批量选择全部可执行 confirm 项；"
-            "精确模式中只作为 confirm 风险授权"
+            "无精确目标时选择允许批选的 confirm 项。精确模式中只作为 confirm 风险授权"
         ),
     )
     parser.add_argument(
         "--include-critical",
         action="store_true",
         help=(
-            "无 --select 时批量选择全部可执行 critical 项；"
+            "无 --select 时选择允许批选的 critical 项；"
             "精确模式中只作为 critical 第二重授权"
         ),
     )
@@ -544,11 +545,13 @@ def _resolve_cleanup_selection(
 ) -> tuple[ScanResult, list[Item], bool, bool]:
     """返回结果快照、选择、是否允许执行、是否由用户取消。"""
     if mode == "tui":
+        if not result.complete:
+            title = _incomplete_notice(result)
         try:
             review = review_cleanup(
                 groups,
                 title=title,
-                allow_execution=args.yes,
+                allow_execution=args.yes and result.complete,
                 diagnostics=tuple(result.diagnostics),
             )
         except TUIUnavailable as exc:
@@ -562,8 +565,10 @@ def _resolve_cleanup_selection(
             if review.cancelled:
                 return result, [], False, True
             selected = list(review.selected)
-            confirmed = review.execution_confirmed if args.yes else (
-                menu_preview and review.submitted and result.complete and _authorize_menu_selection(selected)
+            if conflict := batch_conflict(selected):
+                raise SelectionError(conflict)
+            confirmed = result.complete and review.submitted and (
+                review.execution_confirmed if args.yes else menu_preview and _authorize_menu_selection(selected)
             )
             return (
                 with_cleanup_selection(result, selected),
@@ -592,16 +597,33 @@ def _authorize_menu_selection(selected: list[Item]) -> bool:
     return True
 
 
+def _incomplete_notice(result: ScanResult) -> str:
+    if result.cancelled:
+        return "扫描已取消，仅预览已取得的结果"
+    if any(issue.code == "project_depth_limit" for issue in result.issues):
+        return "扫描不完整，仅预览 · 用 --max-depth N 扩大深度后重扫"
+    reason = next((issue.message for issue in result.issues if issue.blocking), "请检查扫描范围")
+    return f"扫描不完整，仅预览 · {safe_text(reason)}"
+
+
 def _execute_reviewed(
-    selected: list[Item], args: argparse.Namespace, protection: IgnoreRules, menu_preview: bool,
+    selected: list[Item], args: argparse.Namespace, result: ScanResult | SpaceAnalysis | SpaceReviewResult,
 ) -> CleanupReport:
-    if menu_preview:
-        try:
-            protection = _load_ignore_rules(args)
-        except KnowledgeBaseError as exc:
-            return CleanupReport([
-                CleanupOutcome(item, "blocked", message=f"无法复核当前保护规则：{exc}") for item in selected
-            ])
+    """所有经典入口复核同一选择，重读用户和托管规则，保留本次 --ignore。"""
+    if not selected:
+        return CleanupReport()
+    if not result.complete:
+        reason = incomplete_scan_block_reason(
+            selected, result.issues, cancelled=result.cancelled, exact=bool(args.select),
+        )
+        if reason:
+            return CleanupReport([CleanupOutcome(item, "blocked", message=reason) for item in selected])
+    try:
+        protection = _load_ignore_rules(args)
+    except KnowledgeBaseError as exc:
+        return CleanupReport([
+            CleanupOutcome(item, "blocked", message=f"无法复核当前保护规则：{exc}") for item in selected
+        ])
     return execute_cleanup(selected, protection)
 
 
@@ -844,10 +866,10 @@ def _print_cleanup_summary(report: CleanupReport) -> None:
         )
         print(
             f"  {outcome.status:<18}{human(outcome.bytes_affected):>10}  "
-            f"{location}{destination}"
+            f"{safe_text(location)}{safe_text(destination)}"
         )
         if outcome.message:
-            print(f"    {outcome.message}")
+            print(f"    {safe_text(outcome.message)}")
     print("─" * 88)
     print(
         f"移动到 Trash：{human(report.moved_bytes)}；"
@@ -1191,7 +1213,7 @@ def _print_purge_report(
     _print_text_totals(result)
     if cleanup is None:
         _print_release_estimate(result)
-        print("当前是只读预览；添加 --yes 才会执行当前选择。")
+        print("当前是只读预览，执行前请核对选择并指定 --yes。" if result.complete else _incomplete_notice(result))
     else:
         _print_cleanup_summary(cleanup)
     _print_issues(result)
@@ -1272,6 +1294,8 @@ def _print_clean_report(
                 else ""
             )
             _print_text_item(item.category, item, selected=item.preselected is True, extra=cloud)
+            if cleanup is None and item.actionable and item.requires_explicit_selection and item.note:
+                print(f"      {safe_text(item.note)}")
             for evidence in item_diagnostic_summary(item):
                 print(f"      {safe_text(evidence)}")
             if evidence_index is not None:
@@ -1280,7 +1304,7 @@ def _print_clean_report(
     _print_text_totals(result)
     if cleanup is None:
         _print_release_estimate(result)
-        print("当前是只读预览；添加 --yes 才会执行当前选择。")
+        print("当前是只读预览，执行前请核对选择并指定 --yes。" if result.complete else _incomplete_notice(result))
     else:
         _print_cleanup_summary(cleanup)
     _print_issues(result)
@@ -1483,7 +1507,7 @@ def _select_analyze_items(
 
 
 def _print_space_tui_result(
-    selected: list[Item], cleanup: CleanupReport | None
+    selected: list[Item], cleanup: CleanupReport | None, *, complete: bool
 ) -> None:
     if not selected:
         print("没有选择任何空间项；未修改文件。")
@@ -1491,13 +1515,13 @@ def _print_space_tui_result(
     print("\nAnalyze 选择结果")
     print("─" * 88)
     for item in selected:
-        print(f"  [x] {human(item.size):>10}  {item.path}")
+        print(f"  [x] {human(item.size):>10}  {safe_text(item.path)}")
     print("─" * 88)
     print(
         f"共 {len(selected)} 项，{human(sum(item.size for item in selected))}"
     )
     if cleanup is None:
-        print("未指定或未确认 --yes；没有修改文件。")
+        print("未指定或未确认 --yes；没有修改文件。" if complete else "扫描不完整，仅预览，未执行移动。")
         print("所选文件移入同卷废纸篓时立即释放的文件数据为 0 B。")
     else:
         _print_cleanup_summary(cleanup)
@@ -1879,8 +1903,9 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
         "clean",
         help="扫描并审阅 junk/dev/ai/trash；仅 --yes 才执行当前选择",
         description=(
-            "默认只读扫描并审阅候选。普通文件系统项通常移动到同卷 Trash；"
-            "clean trash 与 Docker prune 是永久操作，不经过可恢复的 Trash。"
+            "默认只读预览。普通文件移入同卷 Trash。全分类批选跳过废纸篓，"
+            "请单独使用 clean trash 清空。清空和 Docker prune 均为永久操作。"
+            "扫描不完整时停止批量清理。"
         ),
     )
     clean.add_argument(
@@ -1975,8 +2000,8 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
         "purge",
         help="按项目扫描可重建产物；仅 --yes 才执行当前选择",
         description=(
-            "默认只读扫描项目中的可重建产物。只有明确选择并指定 --yes 后，"
-            "普通文件系统项才会移动到同卷 Trash。"
+            "默认只读预览。缺少对应工具标记的同名目录需逐项审阅。"
+            "指定 --yes 后将所选产物移入同卷 Trash。扫描不完整时停止批量清理。"
         ),
     )
     purge.add_argument(
@@ -2493,7 +2518,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
         if cancelled:
             return 0
         cleanup = (
-            _execute_reviewed(selected, args, ignore, menu_preview)
+            _execute_reviewed(selected, args, result)
             if execution_confirmed
             else None
         )
@@ -2595,15 +2620,15 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
             if review.cancelled:
                 return 0
             selected = list(review.selected)
-            authorized = (args.yes and review.execution_confirmed) or (
+            authorized = (review.complete and args.yes and review.execution_confirmed) or (
                 menu_preview and review.complete and not args.yes and _authorize_menu_selection(selected)
             )
             cleanup = (
-                _execute_reviewed(selected, args, ignore, menu_preview)
+                _execute_reviewed(selected, args, review)
                 if authorized
                 else None
             )
-            _print_space_tui_result(selected, cleanup)
+            _print_space_tui_result(selected, cleanup, complete=review.complete)
             _print_issues(ScanResult(issues=list(review.issues)))
             return 0 if review.complete and (cleanup is None or cleanup.complete) else 1
         if args.yes and not args.select:
@@ -2647,7 +2672,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
                 f"分析选择无效：{exc}",
             )
         cleanup = (
-            execute_cleanup(selected, ignore) if args.yes else None
+            _execute_reviewed(selected, args, analysis) if args.yes else None
         )
         _print_analyze_report(
             analysis,
@@ -2792,7 +2817,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
         if cancelled:
             return 0
         cleanup = (
-            _execute_reviewed(selected, args, ignore, menu_preview)
+            _execute_reviewed(selected, args, result)
             if execution_confirmed
             else None
         )
