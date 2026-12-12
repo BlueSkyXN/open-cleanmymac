@@ -51,7 +51,7 @@ OpenClean 的实现与验收要求见 [00](../specs/00-architecture.md)、
 Desktop 应用卸载、恶意软件扫描等有意不进入本 CLI 对齐范围。Cat 为原创彩蛋，不计入平替声明。
 上述测试文件是验证入口，不是对当前工作区或真实环境已通过的声明。
 
-Purge 的同状态只读对比使用 MacPaw CLI 1.0.0（10000.0.2607141452）。两个带
+以下是收紧预选规则之前的历史结果。Purge 的同状态只读对比使用 MacPaw CLI 1.0.0（10000.0.2607141452）。两个带
 `package.json` 的项目各放置公开命令表列出的 12 类产物，每类含一个 12 KiB 普通文件。
 8 天旧的一组，MacPaw 识别并预选 10 项，OpenClean 识别并预选 12 项。1 天新的一组，两者对
 各自识别的项目均未预选。这个样本中只有 OpenClean 列出了字面目录 `pycache` 和 `vendor`。
@@ -71,8 +71,8 @@ Purge 的同状态只读对比使用 MacPaw CLI 1.0.0（10000.0.2607141452）。
 | 策略包查看/校验 | `strategy list/show/verify` | `available` | 只读；`codex`/`workbuddy` pack 随包分发，各自 hash 稳定 |
 | 五域聚合扫描 | `scan` | `available` | `scan` 始终只读；扫描点是保守公开子集 |
 | 分类清理 | `clean junk / dev / ai` | `available` | 默认预览；`--yes` 只执行当前已审阅选择 |
-| Trash 审阅与清空 | `clean trash` | `available` | confirm；内容永久删除，根目录保留 |
-| 项目产物清理 | `purge [path]` | `available` | 只处理公开产物字典；普通项移到同卷 Trash |
+| Trash 审阅与清空 | `clean trash` | `available` | confirm，内容永久删除，根目录保留。全分类批选跳过，禁止与移动混选 |
+| 项目产物清理 | `purge [path]` | `available` | 按工具标记和内容保护分级，普通项移到同卷 Trash，见[批选条件](../implementation/README.md#缓存保护与-purge) |
 | 空间分析 | `analyze [path]` | `available` | 后台计量/暂停/取消、菜单范围选择、会话缓存、I 详情/E 问题、三态选择标记（`[ ]/[x]/[-]/随上级`）与全局/当前范围两层汇总、提交前复核；一级候选不跨文件系统，critical 精确选择；发行边界见 CHANGELOG |
 | 精确参数选择 | `clean/purge --select` | `available` | 从空选择集开始；tier flag 只作风险 gate；拒绝 `--select + --all` |
 | 文本/JSON/TUI 输出 | 全局 | `available` | 默认 JSON 保留精确路径；`--redact-paths` 生成不可 replay 的单文档 opaque refs；`--interactive` 显式进入 TUI，模式冲突在扫描前拒绝 |

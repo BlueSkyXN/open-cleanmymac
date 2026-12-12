@@ -328,10 +328,16 @@ JSON schema v2 新增 `command=large`，已有命令格式不变。`items` 复�
 - 硬链接按 device/inode 跨扫描点合并计量；共享容量归属不改变其它路径的选择资格。
   被扣除共享容量的候选可能显示 0 字节，note 会解释原因；这不是其内容为空或无需审阅。
 - `--select` 与 `--all` 语义冲突，CLI 在扫描前返回 exit 2。
-- `requires_explicit_selection=true` 的环境来源项和 Docker prune 不会被默认选择、`--all`
-  或 tier 批量参数选中，必须使用完整路径或 identifier 精确选择。
+- `requires_explicit_selection=true` 的项目只接受逐项勾选、精确路径或 identifier。
+  批选键、`--all` 和风险等级批选均跳过这些项目。除环境来源、Docker prune 和 updater 外，
+  当前还包括 Maven 本地仓库、uv、pnpm store、Go module cache、Cargo Git、整个 npm `_npx`、
+  VS Code 的 WebStorage 与 CacheStorage、Antigravity 和 chrome-devtools-mcp 的可操作 CacheStorage
+  （均为 `confirm`），以及 Xcode Archives（`critical`）。Codex 的 CacheStorage 仍为只读。
 - `--force --yes` 只执行默认预选项，并拒绝与任何扩大选择参数组合。
 - 普通用户态路径移动到同卷 Trash；`clean trash` 永久删除内容但保留 Trash 根目录。
+- 全分类 `clean` 批选跳过所有废纸篓。单独的 `clean trash --include-confirm` 仍选择所有可操作
+  的废纸篓，建议用 `--select` 限定具体卷。混合移动与清空会返回选择错误，执行器也会整批拒绝。
+  清空时会在逐个删除前复核文件。已变化的文件会保留，如果部分内容已删除，回执为 `partial`。
 - Docker Build Cache/Images/Containers 分别映射固定官方 prune 命令且均需 identifier
   精确选择；Local Volumes 始终不可执行。
 - 特权系统项、ApplicationLanguages、云保护项、只读诊断和不支持资源无法被参数强制解锁。
@@ -347,6 +353,12 @@ JSON、管道、`--no-interactive` 和任何参数化选择 flag 不打开 TUI�
 直接启动子命令时，执行要求 `--yes` 并在全屏汇总页按 `Y`。从主菜单进入时也可在提交完整预览后
 输入 `--yes` 执行原勾选，critical 另需输入 `!`。按回车或取消只提交预览。模式矩阵与集中路由见
 [docs/MODES.md](../docs/MODES.md)；快捷键见 [docs/PREVIEW.md](../docs/PREVIEW.md)。
+
+清单汇总超过一页时可用 ↑↓ 和 PgUp/PgDn 核对完整路径。扫描不完整时，全屏界面只提交预览，
+非交互批量请求被阻止。仅使用 `--select` 或 `--select-file` 的普通目标可在独立完整计量、
+所有阻断问题均可排除影响、整批及实时复核通过时移动。Purge 的深度限制只影响项目发现与
+产物搜索，已单独计量的产物可逐项处理。取消、无法定位影响范围或涉及永久清理时停止。
+局部执行仍返回退出码 1 和顶层 `complete=false`，实际处理结果见 `cleanup.complete` 和逐项回执。
 
 扫描页在 clean/purge/analyze 间复用同一交互：`Space` 请求暂停/继续（“已暂停”只在实际
 工作线程全部到达暂停点后显示，阻塞 I/O 期间保持“暂停已请求”），`Q` 取消审阅（exit 0），
