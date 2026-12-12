@@ -108,6 +108,61 @@ class ProjectContentGuardsTests(unittest.TestCase):
         self.assertIn("Git 索引跟踪", result.items[0].action_block_reason)
         self.assertFalse(result.items[0].actionable)
 
+    def test_ambiguous_names_need_evidence_even_with_unrelated_project_marker(self):
+        for relative in ("vendor/合同.docx", "target/规划.xlsx", ".swiftpm/config.json",
+                         ".gradle/settings", "venv/keep", "pycache/notes", ".build/data",
+                         "Pods/keep", "cmake-build-old/keep", ".terraform/terraform.tfstate"):
+            self.write(self.project / relative)
+        for marked in (True, False):
+            if not marked:
+                (self.project / "package.json").unlink()
+            self.age(self.project)
+            result = scan_project_artifacts([self.project], include_unmarked_roots=True)
+            self.assertTrue(result.complete)
+            self.assertEqual(len(result.items), 10)
+            self.assertEqual(select_cleanup_items(result.items, select_all_safe=True,
+                                                  include_confirm=True, include_critical=True), [])
+            for item in result.items:
+                self.assertFalse(item.preselected)
+                if item.artifact_name == ".terraform":
+                    self.assertFalse(item.actionable)
+                    self.assertIn("状态文件", item.action_block_reason)
+                else:
+                    self.assertTrue(item.requires_explicit_selection)
+                    self.assertEqual(item.safety, "confirm")
+                    self.assertNotIn("默认预选", item.note)
+
+    def test_nested_terraform_state_cannot_move_with_an_eligible_parent(self):
+        root = self.project / "node_modules"
+        self.write(root / "pkg/index.js")
+        original, = self.scan().items
+        self.assertTrue(original.preselected)
+        state = self.write(root / "pkg/infra/.terraform/env/terraform.tfstate.backup")
+        candidate, = self.scan().items
+        self.assertFalse(candidate.actionable)
+        self.assertIn("Terraform", candidate.action_block_reason)
+        report = execute_cleanup([original], IgnoreRules(), home=self.home)
+        self.assertEqual(report.outcomes[0].status, "blocked")
+        self.assertIn("Terraform", report.outcomes[0].message)
+        self.assertTrue(state.exists())
+        self.assertFalse(self.trash.exists())
+
+    def test_generated_markers_enable_old_candidates_and_are_rechecked(self):
+        for relative in ("Cargo.toml", "target/build.bin", "composer.json",
+                         "vendor/composer/installed.json", "venv/pyvenv.cfg", "Podfile",
+                         "Pods/Manifest.lock", "cmake-build-prod/CMakeCache.txt",
+                         "Package.swift", ".build/item", "__pycache__/module.pyc"):
+            self.write(self.project / relative)
+        result = self.scan()
+        self.assertTrue(result.complete)
+        self.assertEqual({i.artifact_name for i in result.items if i.preselected},
+                         {"target", "vendor", "venv", "Pods", "cmake-build-prod", ".build", "__pycache__"})
+        (self.project / "Cargo.toml").unlink()
+        report = execute_cleanup(result.items, IgnoreRules(), home=self.home)
+        blocked, = [o for o in report.outcomes if o.status == "blocked"]
+        self.assertEqual(blocked.item.artifact_name, "target")
+        self.assertFalse(self.trash.exists())
+
     def test_inner_repository_does_not_hide_outer_tracked_source(self) -> None:
         self.init(self.home)
         source = self.write(self.project / "vendor/source.php")
@@ -143,6 +198,8 @@ class ProjectContentGuardsTests(unittest.TestCase):
     def test_untracked_artifact_in_nested_repositories_remains_executable(self) -> None:
         self.init(self.home)
         self.init(self.project)
+        self.write(self.project / "go.mod")
+        self.write(self.project / "vendor/modules.txt")
         self.write(self.project / "vendor/output.bin")
         item, = self.scan().items
         self.assertTrue(item.actionable)
@@ -222,6 +279,7 @@ class ProjectContentGuardsTests(unittest.TestCase):
     def test_untracked_artifact_in_git_repository_remains_executable(self) -> None:
         self.init(self.project)
         self.git(self.project, "add", "package.json")
+        self.write(self.project / "Cargo.toml")
         self.write(self.project / "target/output.bin")
         item, = self.scan().items
         self.assertTrue(item.actionable)

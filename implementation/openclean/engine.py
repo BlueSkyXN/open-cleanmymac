@@ -873,6 +873,7 @@ def _scan_point(
                     )
                     note = f"{note}；{suffix}" if note else suffix
                 environment_override = candidate.path_source == "environment"
+                exact = sp.requires_explicit_selection or environment_override
                 safety = (
                     "critical"
                     if cloud_file_count
@@ -928,13 +929,14 @@ def _scan_point(
                         preselected=(
                             default_selected
                             and actionable
+                            and not exact
                             and size > 0
                         ),
                         excluded_paths=excluded_paths,
                         cross_device_paths=cross_device_paths,
                         domain=sp.domain,
                         path_source=candidate.path_source,
-                        requires_explicit_selection=environment_override,
+                        requires_explicit_selection=exact,
                         running_process_markers=sp.running_process_markers,
                         cleanup_scope=(
                             "darwin-user-cache"
@@ -1448,7 +1450,9 @@ def _merge_same_path_guards(preferred: Item, other: Item) -> Item:
         safety="critical" if updaters else safety,
         actionable=actionable,
         action_block_reason="；".join(reasons) if reasons else preferred.action_block_reason,
-        preselected=False if updaters or (preferred.actionable and not actionable) else preferred.preselected,
+        preselected=False if (
+            updaters or not actionable or preferred.requires_explicit_selection or other.requires_explicit_selection
+        ) else preferred.preselected,
         running_process_markers=tuple(dict.fromkeys(
             (*preferred.running_process_markers, *other.running_process_markers)
         )),
@@ -1992,6 +1996,11 @@ def scan_project_artifacts(
                             item, actionable=False, preselected=False,
                             action_block_reason=assessment.block_reason,
                             note=f"{project_artifact_note(artifact_name)}；不代表整个项目的活跃度；{assessment.block_reason}；不可执行，默认不选",
+                        )
+                    elif assessment.review_reason:
+                        item = replace(
+                            item, safety="confirm", preselected=False, requires_explicit_selection=True,
+                            note=f"{assessment.review_reason}。请逐项核对，默认不选。",
                         )
                     if not assessment.complete:
                         result.issues.append(ScanIssue(

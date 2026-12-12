@@ -590,6 +590,10 @@ def _audit_item(
         artifact = assess_project_artifact(path, item.project_root, protection)
         if artifact.block_reason:
             raise CleanupSafetyError(artifact.block_reason)
+        if artifact.review_reason and not (
+            item.requires_explicit_selection and item.safety in {"confirm", "critical"}
+        ):
+            raise CleanupSafetyError(f"{artifact.review_reason}，请重新扫描并逐项确认")
     assessment = guards.assess(
         path,
         process_markers=item.running_process_markers,

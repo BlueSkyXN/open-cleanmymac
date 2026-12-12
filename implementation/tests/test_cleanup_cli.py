@@ -376,6 +376,7 @@ class CleanupCliTests(unittest.TestCase):
             project = home / "project"
             artifact = project / "node_modules"
             artifact.mkdir(parents=True)
+            (project / "package.json").write_text("{}")
             payload_file = artifact / "package.bin"
             payload_file.write_bytes(b"package")
             old = time.time() - 8 * 24 * 60 * 60

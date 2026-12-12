@@ -91,6 +91,10 @@ def main() -> None:
             artifact.mkdir()
             data = artifact / "fixture"
             data.write_bytes(b"isolated artifact")
+            if name == ".venv":
+                cfg = artifact / "pyvenv.cfg"
+                cfg.write_text("home = /usr/bin\n")
+                os.utime(cfg, (old, old))
             for path in (data, artifact):
                 os.utime(path, (old, old))
         discovered = call("purge", str(project))

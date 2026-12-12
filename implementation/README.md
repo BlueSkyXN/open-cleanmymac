@@ -121,7 +121,22 @@ openclean clean ai --select-file targets.json --include-critical --yes --json
 
 Purge 的 `note` 区分依赖重装、环境重建、索引和构建后果；恢复取决于项目配置、源码、工具链
 和依赖源。`age_days` / 默认预选依据产物及其内容的最新 mtime，不评估整个项目是否活跃。
-这些解释不代表可重建证明，也不新增 rebuild_cost / 缓存标签评分。
+以下候选需有对应证据才参与按年龄预选和批选。证据不足时仍显示占用和原因，要求逐项选择
+与 `confirm` 授权。检查失败、命中保护或含受保护状态文件时不可执行。
+
+| 产物 | 参与批选的条件 |
+|---|---|
+| `node_modules` | 相邻 `package.json` 或目录中的 `.package-lock.json`、`.modules.yaml`、`.yarn-integrity` 之一 |
+| `vendor` | 相邻 `go.mod` 与内部 `modules.txt`，或相邻 `composer.json` 与内部 `composer/installed.json` |
+| `target` | 相邻 `Cargo.toml`、`pom.xml` 或 `build.sbt` |
+| `.venv`、`venv` | 内部 `pyvenv.cfg` |
+| `Pods` | 相邻 `Podfile` 与内部 `Manifest.lock` |
+| `.build`、`DerivedData` | 相邻 `Package.swift`，或 DerivedData 内部有 `info.plist` |
+| `cmake-build-*` | 内部 `CMakeCache.txt` |
+| `pycache`、`__pycache__` | 只含普通 `.pyc` 文件 |
+
+标记按普通文件核对，不运行工具或尝试重建。`.terraform`、`.swiftpm`、`.gradle` 整根须逐项确认。
+候选中的 `.terraform` 目录下若有 `*.tfstate` 或 `*.tfstate.backup`，即使该目录嵌在上级产物内，整项也会阻断。
 
 后续内容保护会检查产物内部 `.git`（目录或文件）、`*-keypair.json` 文件名及所属仓库索引。
 Git 跟踪包含仅 staged 的内容；检查允许边界内的每个祖先仓库，不能因最近仓库索引未命中便停止。
