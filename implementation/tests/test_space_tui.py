@@ -141,6 +141,24 @@ class SpaceTuiTests(unittest.TestCase):
             self.assertTrue(any("同卷废纸篓" in line for line in screen.lines))
             self.assertTrue(selected.exists())
 
+    def test_confirmation_can_review_all_selected_paths_on_small_screen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "root"
+            root.mkdir()
+            for index in range(20):
+                (root / f"sample-{index:02}").write_bytes(b"data")
+            screen = _FakeScreen([ord("a"), ord("d"), *([curses.KEY_NPAGE] * 10),
+                                  curses.KEY_PPAGE, curses.KEY_NPAGE, ord("y"), ord("!")],
+                                 height=14, width=48)
+            with mock.patch.dict(os.environ, {"HOME": str(root.parent)}), mock.patch("curses.curs_set"):
+                review = _run_space_review(screen, root, protection=IgnoreRules(), top=0, allow_execution=True)
+            self.assertTrue(review.execution_confirmed)
+            self.assertEqual(len(review.selected), 20)
+            confirmation = "".join(screen.lines[screen.lines.index("Analyze · 删除汇总"):])
+            self.assertIn("/ 20 项", confirmation)
+            for item in review.selected:
+                self.assertIn(str(item.path), confirmation)
+
     def test_reveal_and_cancel_are_read_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"

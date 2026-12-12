@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from openclean.models import FILESYSTEM_SUBSET_DIAGNOSTIC_KINDS, Item
+from openclean.terminal_ui import ConfirmationList
 from openclean.tui import (
     ReviewGroup,
     TUIUnavailable,
@@ -124,6 +125,59 @@ class ReviewTuiStateTests(unittest.TestCase):
         self.assertTrue(result.submitted)
         self.assertFalse(result.execution_confirmed)
         self.assertEqual(result.selected, (safe, confirm))
+
+    def test_batch_skips_trash_and_mixed_selection_cannot_be_confirmed(self):
+        ordinary = _item("cache", "safe", preselected=False)
+        trash = replace(_item(".Trash", "confirm", preselected=False, requires_explicit_selection=True),
+                        domain="trash")
+        groups = (ReviewGroup("developer", "Dev", (ordinary,)), ReviewGroup("trash", "Trash", (trash,)))
+        result, _ = self._run(groups, [ord("A"), 10, ord("y")], allow_execution=True)
+        self.assertEqual(result.selected, (ordinary,))
+        result, screen = self._run(
+            groups, [ord("A"), curses.KEY_DOWN, curses.KEY_RIGHT, ord(" "), curses.KEY_LEFT,
+                     10, ord("y"), ord("!"), ord("q")], allow_execution=True,
+        )
+        self.assertTrue(result.cancelled)
+        self.assertFalse(result.execution_confirmed)
+        self.assertIn("请分开执行", "".join(screen.lines))
+
+    def test_confirmation_scrolls_long_paths_without_changing_selection(self):
+        items = tuple(_item(f"row-{i:02}", "safe", preselected=True) for i in range(20))
+        items += (_item("很长的目录名" * 25 + "末尾", "safe", preselected=True),)
+        screen = _FakeScreen([10, *([curses.KEY_NPAGE] * 8), curses.KEY_UP, curses.KEY_DOWN, ord("y")],
+                             height=14, width=48)
+        with mock.patch("curses.curs_set"):
+            result = _run_review(screen, (ReviewGroup("dev", "Dev", items),),
+                                 title="Clean", allow_execution=True)
+        self.assertEqual(result.selected, items)
+        self.assertIn("末尾", "".join(screen.lines))
+        self.assertIn("/ 21 项", "".join(screen.lines))
+
+    def test_last_short_page_and_page_up_keep_wrapped_paths_together(self):
+        screen = _FakeScreen([], height=14, width=48)
+        rows = [f"{i}.start".ljust(46, "-") + f"{i}.end" for i in range(9)]
+        listing = ConfirmationList(rows)
+        for key, start in ((None, 0), (curses.KEY_NPAGE, 3), (curses.KEY_NPAGE, 6),
+                           (curses.KEY_NPAGE, 6), (curses.KEY_PPAGE, 3), (curses.KEY_PPAGE, 0)):
+            if key is not None:
+                self.assertTrue(listing.scroll(key))
+            screen.lines.clear()
+            listing.draw(screen, 11)
+            self.assertEqual("".join(screen.lines[1:]), "".join(rows[start:start + 3]))
+
+    def test_page_up_reaches_the_start_of_a_multi_page_path(self):
+        screen = _FakeScreen([], height=14, width=48)
+        parts = [f"{i:02}".ljust(46, "-") for i in range(19)]
+        listing = ConfirmationList(["prefix", "".join(parts), "suffix"])
+        for _ in range(5):
+            listing.draw(screen, 11)
+            listing.scroll(curses.KEY_NPAGE)
+        screen.lines.clear()
+        for _ in range(6):
+            listing.draw(screen, 11)
+            listing.scroll(curses.KEY_PPAGE)
+        self.assertTrue(set(parts).issubset(screen.lines))
+        self.assertIn("prefix", screen.lines)
 
     def test_critical_requires_bang_after_yes_confirmation(self) -> None:
         critical = _item("critical", "critical", preselected=True)

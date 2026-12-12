@@ -16,7 +16,7 @@ from .predicates import Predicate
 from .scan_tui import ScanScreenFailure
 from .space_session import AnalysisJob, SpaceCache
 from .terminal_ui import (
-    clip_cells, draw_footer, draw_small_screen, draw_text, init_styles,
+    ConfirmationList, clip_cells, draw_footer, draw_small_screen, draw_text, init_styles,
     small_screen, wrap_cells, pad_cells,
 )
 
@@ -272,6 +272,8 @@ def _draw_confirmation(
     selected: dict[Path, Item],
     *,
     allow_execution: bool,
+    listing: ConfirmationList | None = None,
+    complete: bool = True,
 ) -> None:
     screen.erase()
     height, width = screen.getmaxyx()
@@ -284,15 +286,14 @@ def _draw_confirmation(
         f"选择 {len(selected)} 项，共 {human(_selected_total(selected))}",
         width,
     )
-    row = 4
-    for path in list(selected)[: max(0, height - 8)]:
-        _safe_add(screen, row, 2, str(path), width)
-        row += 1
+    if not complete:
+        _safe_add(screen, 1, 1, "扫描不完整，仅预览。按 E 查看复核问题。", width, "warning")
     if allow_execution:
         message = "按 Y 确认移动到同卷废纸篓；Esc 返回；Q 取消。"
     else:
         message = "按 Enter 提交选择预览，Esc 返回修改。"
-    draw_footer(screen, message)
+    footer = draw_footer(screen, message)
+    (listing or ConfirmationList(map(str, selected))).draw(screen, footer)
     screen.refresh()
 
 
@@ -489,6 +490,7 @@ def _run_space_review(
     pending_notice = ""
     detail_title = ""
     detail_offset = 0
+    confirmation = ConfirmationList(())
 
     def outcome(execution=False):
         return SpaceReviewResult(tuple(selected.values()), True, execution, False, complete, issues)
@@ -531,31 +533,47 @@ def _run_space_review(
                 needs_analysis = False
             _draw_browser(screen, analysis, entries, cursor, selected, message,
                           partial_paths=partial_paths, index=index)
-        elif mode == "details":
+        elif mode in {"details", "review-issues"}:
             detail_offset = _draw_details(screen, detail_title, details, detail_offset,
                                           layout=detail_layout)
         elif mode == "confirm":
-            _draw_confirmation(screen, selected, allow_execution=allow_execution)
+            _draw_confirmation(screen, selected, allow_execution=allow_execution and complete,
+                               listing=confirmation, complete=complete)
         else:
             _draw_critical_confirmation(screen, selected)
 
         key = screen.getch()
         if key in {ord("q"), ord("Q")}:
             return SpaceReviewResult((), False, False, True)
-        if mode == "details":
+        if mode in {"details", "review-issues"}:
             if key in {27, curses.KEY_LEFT, curses.KEY_BACKSPACE, 8, 127}:
-                mode = "browse"
+                mode = "confirm" if mode == "review-issues" else "browse"
             elif key == curses.KEY_DOWN:
                 detail_offset += 1
             elif key == curses.KEY_UP:
                 detail_offset = max(0, detail_offset - 1)
             continue
+        if key in {ord("e"), ord("E")} and (mode == "browse" or (mode == "confirm" and not complete)):
+            # 汇总页可能包含其它目录的选择，展示本次复核的全部问题。
+            reviewing = mode == "confirm"
+            details = [
+                f"[{'问题' if issue.blocking else '提示'}:{issue.code}] "
+                f"{issue.path or analysis.root}：{issue.message}"
+                for issue in (issues if reviewing else analysis.issues)
+            ]
+            details = details or (["复核未完成，请重新扫描。"] if reviewing else ["本次分析没有报告问题。"])
+            detail_layout = _DetailLayout(details)
+            detail_title = "Analyze · 选择复核问题" if reviewing else "Analyze · 完整问题列表"
+            detail_offset, mode = 0, "review-issues" if reviewing else "details"
+            continue
         if mode == "confirm":
+            if confirmation.scroll(key):
+                continue
             if key == 27:
                 mode = "browse"
-            elif not allow_execution and key in {curses.KEY_ENTER, 10, 13}:
+            elif not (allow_execution and complete) and key in {curses.KEY_ENTER, 10, 13}:
                 return outcome()
-            elif allow_execution and key in {ord("y"), ord("Y")}:
+            elif allow_execution and complete and key in {ord("y"), ord("Y")}:
                 if any(item.safety == "critical" for item in selected.values()):
                     mode = "critical"
                 else:
@@ -623,15 +641,6 @@ def _run_space_review(
                        "状态：" + (item.action_block_reason or "可选择；执行前仍需复核"), item.note]
             detail_layout = _DetailLayout(details)
             detail_title, detail_offset, mode = "Analyze · 项目详情", 0, "details"
-        elif key in {ord("e"), ord("E")}:
-            details = [
-                f"[{'问题' if issue.blocking else '提示'}:{issue.code}] "
-                f"{issue.path or analysis.root}：{issue.message}"
-                for issue in analysis.issues
-            ]
-            details = details or ["本次分析没有报告问题。"]
-            detail_layout = _DetailLayout(details)
-            detail_title, detail_offset, mode = "Analyze · 完整问题列表", 0, "details"
         elif key in {ord("o"), ord("O")} and entries:
             path = entries[cursor].item.path
             try:
@@ -676,6 +685,7 @@ def _run_space_review(
                     new = candidates.get(path)
                     if (new is None or not new.actionable or new.identity != old.identity
                             or new.size != old.size or new.logical_size != old.logical_size
+                            or new._review_stamp != old._review_stamp
                             or new.safety != old.safety):
                         selected.pop(path)
                         changed.append(path)
@@ -686,6 +696,7 @@ def _run_space_review(
             if changed:
                 message = f"{len(changed)} 个选择已变化或不可执行，已撤销；请重新审阅。"
             elif selected:
+                confirmation = ConfirmationList(map(str, selected))
                 mode = "confirm"
             index.rebuild()
         # 不让已取消选择的来源记录无限增长。

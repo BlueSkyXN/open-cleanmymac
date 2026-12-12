@@ -376,6 +376,31 @@ finally:
         self.assertTrue(target.exists())
         self.assertFalse((self.home / ".Trash").exists())
 
+    def test_incomplete_confirmation_shows_issues_from_other_directories(self):
+        child = self.root / "child"
+        child.mkdir()
+        target = child / "file"
+        target.write_bytes(b"data")
+        issue = ScanIssue("permission_denied", "unreadable sibling", "analyze", child / "other")
+
+        def analyzer(path, **kwargs):
+            result = analyze_path(path, **kwargs)
+            if path == child:
+                result.issues.append(issue)
+            return result
+
+        screen = _FakeScreen([curses.KEY_RIGHT, ord(" "), curses.KEY_LEFT, ord("d"),
+                              ord("y"), ord("!"), ord("e"), 27, 10])
+        with mock.patch("curses.curs_set"):
+            result = _run_space_review(screen, self.root, protection=engine.IgnoreRules(),
+                                       top=0, allow_execution=True, analyzer=analyzer)
+        self.assertTrue(result.submitted)
+        self.assertFalse(result.complete or result.execution_confirmed)
+        self.assertEqual(result.issues, (issue,))
+        self.assertEqual([item.path for item in result.selected], [target])
+        start = screen.lines.index("Analyze · 选择复核问题")
+        self.assertIn("unreadable sibling", "".join(screen.lines[start:]))
+
     def test_successful_revalidation_replaces_old_incomplete_evidence(self):
         (self.root / "file").write_bytes(b"data")
         calls = 0

@@ -8,7 +8,7 @@
  已选 2 项 · 6.6GB  |  只读/阻断 11.9GB
  本分类已选 2 项 · 6.6GB
        类别                           大小  状态 / 路径
-   [x] pip / uv caches               5.0GB  可选择     /tmp/openclean-demo/pip
+   [x] pip 缓存                      5.0GB  可选择     /tmp/openclean-demo/pip
    [x] Homebrew downloads            1.6GB  可选择     /tmp/openclean-demo/homebrew
  ▸ [ ] 环境变量缓存                820.2MB  需逐项选择 /tmp/openclean-demo/custom-cache
    [!] Docker Local Volumes         11.9GB  不可执行   docker:volumes
@@ -121,15 +121,8 @@
     <text x="94" y="185" fill="#24292f">p</text>
     <text x="104" y="185" fill="#24292f">i</text>
     <text x="114" y="185" fill="#24292f">p</text>
-    <text x="134" y="185" fill="#24292f">/</text>
-    <text x="154" y="185" fill="#24292f">u</text>
-    <text x="164" y="185" fill="#24292f">v</text>
-    <text x="184" y="185" fill="#24292f">c</text>
-    <text x="194" y="185" fill="#24292f">a</text>
-    <text x="204" y="185" fill="#24292f">c</text>
-    <text x="214" y="185" fill="#24292f">h</text>
-    <text x="224" y="185" fill="#24292f">e</text>
-    <text x="234" y="185" fill="#24292f">s</text>
+    <text x="134" y="185" fill="#24292f">缓</text>
+    <text x="154" y="185" fill="#24292f">存</text>
     <text x="394" y="185" fill="#24292f">5</text>
     <text x="404" y="185" fill="#24292f">.</text>
     <text x="414" y="185" fill="#24292f">0</text>

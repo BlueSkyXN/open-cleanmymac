@@ -4,6 +4,7 @@ from __future__ import annotations
 import curses
 import os
 import unicodedata
+from collections.abc import Iterable
 
 MIN_WIDTH = 48
 MIN_HEIGHT = 14
@@ -142,6 +143,66 @@ def draw_footer(screen, hints: str) -> int:
     for row, line in enumerate(lines, start):
         draw_text(screen, row, 1, line, width, "muted")
     return start
+
+
+class ConfirmationList:
+    """一份已选清单，按可见行折叠长路径，翻页和调整窗口不改变选择。"""
+
+    def __init__(self, entries: Iterable[str]):
+        self.entries = tuple(entries)
+        self.offset = 0
+        self.next_offset = 0
+        self.page = 1
+        self.width = 0
+        self.lines: list[tuple[int, str]] = []
+
+    def draw(self, screen, bottom: int) -> None:
+        _, width = screen.getmaxyx()
+        if self.width != width:
+            self.width = width
+            self.lines.clear()
+            self.offset = 0
+        self.page = max(1, bottom - 4)
+        consumed = self.lines[-1][0] if self.lines else 0
+        while consumed < len(self.entries) and len(self.lines) <= self.offset + self.page:
+            text = self.entries[consumed]
+            consumed += 1
+            self.lines.extend((consumed, line) for line in wrap_cells(text, width - 2))
+        if len(self.lines) <= self.page:
+            self.offset = 0
+        end = self.offset + self.page
+        visible = self.lines[self.offset:end]
+        if end < len(self.lines) and visible[0][0] != self.lines[end][0]:
+            # 能在下一页整条显示时，不让半条路径占用本页的末行。
+            while visible[-1][0] == self.lines[end][0]:
+                visible.pop()
+        self.next_offset = self.offset + len(visible)
+        if len(self.lines) > self.page:
+            where = f"{visible[0][0]}–{visible[-1][0]} / {len(self.entries)} 项"
+            draw_text(screen, 3, 1, f"{where} · ↑↓ 滚动 · PgUp/PgDn 翻页", width, "muted")
+        for row, (_, line) in enumerate(visible, 4):
+            draw_text(screen, row, 1, line, width)
+
+    def scroll(self, key: int) -> bool:
+        if key in {curses.KEY_DOWN, curses.KEY_NPAGE}:
+            if self.next_offset < len(self.lines):
+                self.offset = self.next_offset if key == curses.KEY_NPAGE else self.offset + 1
+        elif key == curses.KEY_UP:
+            self.offset = max(0, self.offset - 1)
+        elif key == curses.KEY_PPAGE:
+            # 从上一页能放下的首条完整路径开始，单条超长路径仍可逐页回看。
+            target = max(0, self.offset - self.page)
+            start = self.offset
+            while start > target and self.lines[start - 1][0] == self.lines[self.offset][0]:
+                start -= 1
+            if start == self.offset:
+                start = target
+                while 0 < start < self.offset and self.lines[start - 1][0] == self.lines[start][0]:
+                    start += 1
+            self.offset = start if start < self.offset else target
+        else:
+            return False
+        return True
 
 
 def small_screen(screen) -> bool:
