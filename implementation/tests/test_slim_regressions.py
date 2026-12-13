@@ -79,6 +79,21 @@ class OverlapSlimTests(unittest.TestCase):
         self.assertEqual(engine.finalize_overlapping_result(ScanResult([first, second])).items, [first])
         self.assertEqual(engine.finalize_overlapping_result(ScanResult([second, diagnostic, first])).items, [diagnostic])
 
+    def test_same_path_guards_cancel_preselection_in_both_orders(self):
+        selected = Item(Path('/fixture/cache'), 30, 'specific', domain='developer', preselected=True)
+        generic = replace(selected, category='generic', domain='system', preselected=None)
+        explicit = replace(generic, safety='confirm', requires_explicit_selection=True)
+        blocked = replace(generic, actionable=False, action_block_reason='protected')
+        for guard in (explicit, blocked):
+            for items in ([selected, guard], [guard, selected]):
+                with self.subTest(guard=guard.safety, first=items[0].category):
+                    merged, = engine.finalize_overlapping_result(ScanResult(items)).items
+                    self.assertIs(merged.preselected, False)
+                    self.assertEqual(merged.actionable, guard.actionable)
+                    self.assertEqual(merged.requires_explicit_selection, guard.requires_explicit_selection)
+                    self.assertEqual(merged.safety, guard.safety)
+        self.assertIs(selected.preselected, True)
+
 
 class ProgressSlimTests(unittest.TestCase):
     @staticmethod

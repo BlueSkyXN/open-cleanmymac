@@ -1452,21 +1452,22 @@ def _merge_same_path_guards(preferred: Item, other: Item) -> Item:
         [preferred.safety] + [item.safety for item in (preferred, other) if item.requires_explicit_selection],
         key=SAFETY_ORDER.__getitem__,
     )
+    requires_explicit = preferred.requires_explicit_selection or other.requires_explicit_selection or bool(updaters)
+    # 只读诊断可能没有预选状态。仅在需要逐项确认或候选失去执行资格时取消预选。
+    preselected = preferred.preselected
+    if requires_explicit or (preferred.actionable and not actionable):
+        preselected = False
     return replace(
         preferred,
         safety="critical" if updaters else safety,
         actionable=actionable,
         action_block_reason="；".join(reasons) if reasons else preferred.action_block_reason,
-        preselected=False if (
-            updaters or not actionable or preferred.requires_explicit_selection or other.requires_explicit_selection
-        ) else preferred.preselected,
+        preselected=preselected,
         running_process_markers=tuple(dict.fromkeys(
             (*preferred.running_process_markers, *other.running_process_markers)
         )),
         requires_privilege=preferred.requires_privilege or other.requires_privilege,
-        requires_explicit_selection=(
-            preferred.requires_explicit_selection or other.requires_explicit_selection or bool(updaters)
-        ),
+        requires_explicit_selection=requires_explicit,
         **updater_metadata,
     )
 
