@@ -130,8 +130,10 @@ class ScanPointContractTests(unittest.TestCase):
         )
         self.assertEqual(
             points["npm 临时与日志缓存"].paths,
-            ("~/.npm/_npx", "~/.npm/_prebuilds", "~/.npm/_logs"),
+            ("~/.npm/_prebuilds", "~/.npm/_logs"),
         )
+        self.assertEqual(points["npx 执行环境"].paths, ("~/.npm/_npx",))
+        self.assertTrue(points["npx 执行环境"].requires_explicit_selection)
 
 
 class ScanPointExpansionTests(unittest.TestCase):

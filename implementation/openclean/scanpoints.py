@@ -30,6 +30,7 @@ class ScanPoint:
     updater_protection: bool = False
     stay_on_device: bool = False
     default_selected: bool | None = None
+    requires_explicit_selection: bool = False
 
     def __post_init__(self) -> None:
         if self.default_selected is not None and not isinstance(
@@ -54,16 +55,23 @@ DEVELOPER_JUNK: list[ScanPoint] = [
         ("~/Library/Caches/pypoetry",),
         env_paths=("POETRY_CACHE_DIR",),
     ),
-    ScanPoint("uv 缓存", ("~/.cache/uv",), env_paths=("UV_CACHE_DIR",)),
+    ScanPoint("uv 缓存", ("~/.cache/uv",), "confirm",
+              "共享缓存可能仍被项目环境引用。请核实依赖和离线重建条件。",
+              env_paths=("UV_CACHE_DIR",), requires_explicit_selection=True),
     ScanPoint("Yarn 缓存", ("~/Library/Caches/Yarn",)),
-    ScanPoint("pnpm store", ("~/Library/pnpm/store",)),
+    ScanPoint("pnpm store", ("~/Library/pnpm/store",), "confirm",
+              "多个项目可能共享依赖文件。请先核实重新下载条件。",
+              requires_explicit_selection=True),
     ScanPoint("npm 缓存", ("~/.npm/_cacache",)),
     ScanPoint(
         "npm 临时与日志缓存",
-        ("~/.npm/_npx", "~/.npm/_prebuilds", "~/.npm/_logs"),
+        ("~/.npm/_prebuilds", "~/.npm/_logs"),
         "confirm",
         "按 npm 子目录精确审阅；删除后可能重新下载或失去历史日志",
     ),
+    ScanPoint("npx 执行环境", ("~/.npm/_npx",), "confirm",
+              "包含全部 npx 环境，可能仍有工具通过固定版本离线调用。",
+              requires_explicit_selection=True),
     ScanPoint("CocoaPods 缓存", ("~/Library/Caches/CocoaPods",)),
     ScanPoint(
         "Go 构建缓存",
@@ -75,8 +83,9 @@ DEVELOPER_JUNK: list[ScanPoint] = [
         "Go module cache",
         ("~/go/pkg/mod",),
         "confirm",
-        "等价于可重建的 module 下载缓存；清理后需要重新下载依赖",
+        "可能包含项目锁定的模块与工具链，清理前请确认依赖源可用。",
         env_paths=("GOMODCACHE",),
+        requires_explicit_selection=True,
         running_process_markers=("/bin/go ", "go build", "go test", "gopls"),
     ),
     ScanPoint("Deno 缓存", ("~/Library/Caches/deno",)),
@@ -96,10 +105,13 @@ DEVELOPER_JUNK: list[ScanPoint] = [
         ("~/.cargo/git/checkouts", "~/.cargo/git/db"),
         "confirm",
         "Git dependency checkout/database；清理后需要重新获取依赖",
+        requires_explicit_selection=True,
     ),
     ScanPoint("Rustup 下载", ("~/.rustup/downloads",)),
     ScanPoint("Gradle 构建缓存", ("~/.gradle/caches/build-cache-1",)),
-    ScanPoint("Maven 本地仓库", ("~/.m2/repository",)),
+    ScanPoint("Maven 本地仓库", ("~/.m2/repository",), "confirm",
+              "可能包含仅在本机安装的构件和私有依赖。请先确认能否恢复。",
+              requires_explicit_selection=True),
     ScanPoint(
         "Docker 资源",
         (),
@@ -111,12 +123,19 @@ DEVELOPER_JUNK: list[ScanPoint] = [
     ScanPoint("VSCode 缓存", tuple(
         f"~/Library/Application Support/Code/{p}" for p in (
             "Cache", "CachedData", "CachedExtensions", "CachedExtensionVSIXs",
-            "Code Cache", "GPUCache", "WebStorage", "DawnGraphiteCache",
-            "DawnWebGPUCache", "Service Worker/CacheStorage")),
+            "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache")),
         running_process_markers=(
             "Visual Studio Code.app",
             "Code Helper",
         )),
+    ScanPoint(
+        "VSCode 网页存储",
+        ("~/Library/Application Support/Code/WebStorage",
+         "~/Library/Application Support/Code/Service Worker/CacheStorage"),
+        "confirm", "可能包含扩展的本地状态或离线资源。请逐项核对。",
+        running_process_markers=("Visual Studio Code.app", "Code Helper"),
+        requires_explicit_selection=True,
+    ),
 ]
 
 # ── 域 A · 系统/用户缓存与日志（通用骨架，知识库前）──────────────────
@@ -249,6 +268,7 @@ SYSTEM_JUNK: list[ScanPoint] = [
         ("~/Library/Developer/Xcode/Archives",),
         "critical",
         "可能包含不可重建的发布归档，永不默认选择",
+        requires_explicit_selection=True,
         running_process_markers=("Xcode.app/Contents/MacOS/Xcode",),
         expand_children=True,
     ),
@@ -378,6 +398,21 @@ DEFAULT_PROJECT_ROOT_NAMES: tuple[str, ...] = (
 )
 
 # ── 域 D · AI 工具数据 ─────────────────────────────────────────────
+def _browser_cache_points(
+    category: str, paths: tuple[str, ...], *, running_process_markers: tuple[str, ...],
+) -> tuple[ScanPoint, ScanPoint]:
+    """同一分类下把离线存储单列为须逐项核对的扫描点，保留相同的进程保护。"""
+    storage = tuple(path for path in paths if path.endswith("/Service Worker/CacheStorage"))
+    caches = tuple(path for path in paths if path not in storage)
+    return (
+        ScanPoint(category, storage, "confirm", "可能包含站点离线资源，请逐项核对。",
+                  default_selected=False, requires_explicit_selection=True,
+                  running_process_markers=running_process_markers),
+        ScanPoint(category, caches, default_selected=False,
+                  running_process_markers=running_process_markers),
+    )
+
+
 AI_TOOL_JUNK: list[ScanPoint] = [
     ScanPoint(
         "Claude 缓存",
@@ -453,7 +488,7 @@ AI_TOOL_JUNK: list[ScanPoint] = [
         (), "critical", "一级元数据与有界配置引用；额外材料不等于垃圾",
         scanner="codex-home", default_selected=False,
     ),
-    ScanPoint(
+    *_browser_cache_points(
         "Gemini 临时",
         (
             "~/.gemini/tmp",
@@ -474,7 +509,6 @@ AI_TOOL_JUNK: list[ScanPoint] = [
                 "DawnWebGPUCache", "Service Worker/CacheStorage",
             )),
         ),
-        default_selected=False,
         running_process_markers=("gemini", "antigravity"),
     ),
     ScanPoint(
@@ -490,7 +524,7 @@ AI_TOOL_JUNK: list[ScanPoint] = [
         default_selected=False,
         running_process_markers=("Cursor.app", "cursor-agent"),
     ),
-    ScanPoint(
+    *_browser_cache_points(
         "chrome-devtools-mcp",
         tuple(
             f"~/.cache/chrome-devtools-mcp/chrome-profile/{prefix}{path}"
@@ -507,7 +541,6 @@ AI_TOOL_JUNK: list[ScanPoint] = [
             # Gr shader 缓存属于用户数据根，不是 Default profile。
             "~/.cache/chrome-devtools-mcp/chrome-profile/GrShaderCache",
         ),
-        default_selected=False,
         running_process_markers=("chrome-devtools-mcp",),
     ),
 ]

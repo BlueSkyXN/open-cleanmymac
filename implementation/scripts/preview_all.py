@@ -103,6 +103,7 @@ def _prepare_fixtures(home: Path) -> dict[str, Path]:
     project_root = home / "Projects" / "preview-project"
     _write_file(project_root / "pyproject.toml", b"[project]\nname='preview'\n")
     artifact_file = _write_file(project_root / ".venv" / "artifact.bin")
+    _set_old(_write_file(project_root / ".venv/pyvenv.cfg", b"home = /usr/bin\n"))
     _set_old(artifact_file)
     _set_old(artifact_file.parent)
 

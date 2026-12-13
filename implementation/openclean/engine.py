@@ -24,7 +24,7 @@ from .cleanup_guards import CleanupGuardContext
 from .docker import scan_docker_resources
 from .caskroom import CaskScanCache, scan_caskroom_versions
 from .downloads import scan_downloads
-from .filesystem import filesystem_id_retry, lstat_retry, scandir_entries
+from .filesystem import entry_stamp, filesystem_id_retry, lstat_retry, scandir_entries
 from .knowledge_base import KnowledgeBase
 from .macos import (
     discover_darwin_user_cache,
@@ -149,6 +149,7 @@ class _DirectoryMeasurement:
     latest_mtime: float = 0.0
     excluded_paths: int = 0
     cross_device_paths: int = 0
+    descendant_stamp: int = 0
 
 
 @dataclass(frozen=True)
@@ -282,6 +283,7 @@ def _measure_dir(
                 ):
                     measurement.excluded_paths += 1
                     continue
+                measurement.descendant_stamp ^= entry_stamp(facts.path, facts.stat)
                 if stat.S_ISLNK(facts.stat.st_mode):
                     continue
                 if (
@@ -813,6 +815,7 @@ def _scan_point(
                 on_path(facts.path)
             hardlinks: dict[tuple[int, int], tuple[int, int]] = {}
             is_cloud_file = facts.is_probable_cloud_placeholder
+            stamp = entry_stamp(facts.path, facts.stat)
             if is_cloud_file:
                 logical_size = (
                     facts.logical_size if stat.S_ISREG(facts.stat.st_mode) else 0
@@ -837,6 +840,7 @@ def _scan_point(
                     on_path=on_path,
                 )
                 size = measurement.size
+                stamp ^= measurement.descendant_stamp
                 logical_size = measurement.logical_size
                 allocated_size = measurement.allocated_size
                 cloud_file_count = measurement.cloud_file_count
@@ -873,6 +877,7 @@ def _scan_point(
                     )
                     note = f"{note}；{suffix}" if note else suffix
                 environment_override = candidate.path_source == "environment"
+                exact = sp.requires_explicit_selection or environment_override
                 safety = (
                     "critical"
                     if cloud_file_count
@@ -928,13 +933,15 @@ def _scan_point(
                         preselected=(
                             default_selected
                             and actionable
+                            and not exact
                             and size > 0
                         ),
                         excluded_paths=excluded_paths,
                         cross_device_paths=cross_device_paths,
                         domain=sp.domain,
                         path_source=candidate.path_source,
-                        requires_explicit_selection=environment_override,
+                        requires_explicit_selection=exact,
+                        _review_stamp=stamp,
                         running_process_markers=sp.running_process_markers,
                         cleanup_scope=(
                             "darwin-user-cache"
@@ -1143,6 +1150,8 @@ def scan_domains(domains: list[str], ctl: Control | None = None,
         if file_roots is not None and d == "system":
             domain_points = [replace(p, paths=tuple(str(root) for root in file_roots))
                              if p.scanner == "downloads" else p for p in domain_points]
+        if d == "trash" and len(domains) > 1:
+            domain_points = [replace(p, requires_explicit_selection=True) for p in domain_points]
         dynamic_trash_points = [
             point for point in domain_points if point.category == "废纸篓"
         ]
@@ -1443,19 +1452,22 @@ def _merge_same_path_guards(preferred: Item, other: Item) -> Item:
         [preferred.safety] + [item.safety for item in (preferred, other) if item.requires_explicit_selection],
         key=SAFETY_ORDER.__getitem__,
     )
+    requires_explicit = preferred.requires_explicit_selection or other.requires_explicit_selection or bool(updaters)
+    # 只读诊断可能没有预选状态。仅在需要逐项确认或候选失去执行资格时取消预选。
+    preselected = preferred.preselected
+    if requires_explicit or (preferred.actionable and not actionable):
+        preselected = False
     return replace(
         preferred,
         safety="critical" if updaters else safety,
         actionable=actionable,
         action_block_reason="；".join(reasons) if reasons else preferred.action_block_reason,
-        preselected=False if updaters or (preferred.actionable and not actionable) else preferred.preselected,
+        preselected=preselected,
         running_process_markers=tuple(dict.fromkeys(
             (*preferred.running_process_markers, *other.running_process_markers)
         )),
         requires_privilege=preferred.requires_privilege or other.requires_privilege,
-        requires_explicit_selection=(
-            preferred.requires_explicit_selection or other.requires_explicit_selection or bool(updaters)
-        ),
+        requires_explicit_selection=requires_explicit,
         **updater_metadata,
     )
 
@@ -1977,6 +1989,7 @@ def scan_project_artifacts(
                     identity=child_facts.identity,
                     project_root=project_root,
                     artifact_name=artifact_name,
+                    _review_stamp=entry_stamp(child_facts.path, child_facts.stat) ^ measurement.descendant_stamp,
                     latest_mtime=latest_mtime,
                     age_days=age_days,
                     preselected=preselected,
@@ -1992,6 +2005,11 @@ def scan_project_artifacts(
                             item, actionable=False, preselected=False,
                             action_block_reason=assessment.block_reason,
                             note=f"{project_artifact_note(artifact_name)}；不代表整个项目的活跃度；{assessment.block_reason}；不可执行，默认不选",
+                        )
+                    elif assessment.review_reason:
+                        item = replace(
+                            item, safety="confirm", preselected=False, requires_explicit_selection=True,
+                            note=f"{assessment.review_reason}。请逐项核对，默认不选。",
                         )
                     if not assessment.complete:
                         result.issues.append(ScanIssue(

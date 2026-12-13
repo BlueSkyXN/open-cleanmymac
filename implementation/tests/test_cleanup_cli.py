@@ -20,7 +20,7 @@ from openclean.docker import (
     encode_docker_resource_binding,
 )
 from openclean.macos import TrashDiscovery
-from openclean.models import Item, ScanResult
+from openclean.models import Item, ScanIssue, ScanResult
 from openclean.scanpoints import DOMAINS, ScanPoint
 from openclean.tui import ReviewResult, TUIUnavailable
 
@@ -376,6 +376,7 @@ class CleanupCliTests(unittest.TestCase):
             project = home / "project"
             artifact = project / "node_modules"
             artifact.mkdir(parents=True)
+            (project / "package.json").write_text("{}")
             payload_file = artifact / "package.bin"
             payload_file.write_bytes(b"package")
             old = time.time() - 8 * 24 * 60 * 60
@@ -443,6 +444,23 @@ class CleanupCliTests(unittest.TestCase):
             )
             self.assertTrue(trash.is_dir())
             self.assertEqual(list(trash.iterdir()), [])
+
+    def test_incomplete_scan_blocks_even_explicit_docker_prune(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            item = Item(None, 4096, "Docker 构建缓存", domain="developer", resource_kind="docker",
+                        identifier="docker:build-cache", resource_binding=DOCKER_BINDING,
+                        safety="confirm", requires_explicit_selection=True)
+            result = ScanResult([item], [ScanIssue("permission_denied", "denied", path=home / "other")])
+            with mock.patch.dict(os.environ, {"HOME": str(home)}), \
+                    mock.patch("openclean.cli.scan_domains", return_value=result), \
+                    mock.patch("openclean.cleanup.prune_docker_resource") as prune, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                status = main(["clean", "dev", "--select", item.identifier, "--include-confirm",
+                               "--yes", "--rules", str(_rules(home)), "--json"])
+            prune.assert_not_called()
+            self.assertEqual(status, 1)
+            self.assertEqual(json.loads(output.getvalue())["cleanup"]["outcomes"][0]["status"], "blocked")
 
     def test_clean_dev_executes_preselected_docker_build_cache_via_prune(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -162,7 +162,7 @@ python3 -m venv .venv
 | 五域扫描（system / developer / ai / trash / project） | 是 | 只读 | `scan` 始终只读 |
 | `clean junk / dev / ai` | 是 | 用户态 | 默认预览；`--yes` 才执行当前选择 |
 | `clean trash` | 是 | 永久删除 | 清空内容，保留 Trash 根 |
-| `purge [path]` | 是 | 用户态 | 旧产物默认预选；普通项移到同卷 Trash |
+| `purge [path]` | 是 | 用户态 | 符合识别与年龄条件的旧产物可预选，移入同卷 Trash |
 | `analyze [path]` | 是 | critical 精确选择 | 占用不等于垃圾；不跨候选所在卷 |
 | `large [path]` | 是 | 只读 | 递归发现普通大文件，默认 ≥100 MiB、前 50 项；零预选，不读取正文、不跨卷 |
 | Docker daemon 容量 | 是 | 受限 | 三类 prune 需精确选择；Volumes 拒绝；真实 daemon 待验收 |
@@ -191,6 +191,22 @@ Trash）。逐项状态、来源和有意排除项见
 Clean、Purge 和 Analyze 在主菜单中保留本次全屏勾选。提交完整预览后，直接回车可返回，
 输入 `--yes` 可执行列出的选择，含 critical 项还需输入 `!`。命令行直接调用仍按启动参数授权。
 Optimize 显示两项维护任务的可用性。非 TTY 无参数启动输出帮助。
+
+### 当前源码的清理保护（尚未发布）
+
+- **分开移动与清空。** 全分类 Clean 的批选跳过废纸篓。清空请单独用 `clean trash`，
+  执行前核对卷与内容。清空会永久删除其中的文件，包括此前移入的文件。执行中发现文件
+  已变化时会跳过该文件，请查看逐项回执。
+- **确认前看全选择。** Clean、Purge、Analyze 的汇总页支持 ↑↓ 滚动、PgUp/PgDn 翻页。
+  执行前重读保护规则，普通文件与目录在本次审阅后发生变化时须重新核对。
+- **不完整扫描限制执行。** 全屏审阅只预览，批量清理停止。命令行精确选择仅可移动独立
+  核实且与漏扫范围无关的普通目标。即使移动成功，扫描仍返回退出码 1，脚本应核对
+  `cleanup.outcomes` 后再决定是否重试。
+- **逐项核对用途。** Purge 对缺少工具标记的 `vendor`、`target` 等同名目录取消预选。
+  Maven 本地仓库、uv、pnpm、Go 模块、Cargo Git、npx 环境和 VS Code 网页存储也需逐项选择。
+  详见[选择与执行](implementation/README.md#选择与执行)。
+
+### 扫描与审阅
 
 Purge 报告搜索深度和受限目录数。达到上限时保留已发现项，返回不完整状态和退出码 1，
 可用 `purge PATH --max-depth N` 增加深度。Analyze 的文本报告会另列前 N 项之外的已选路径。

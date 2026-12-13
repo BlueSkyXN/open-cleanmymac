@@ -199,6 +199,8 @@ class Item:
     recent_artifact_count: int | None = None
     measured_count: int | None = None
     measurement_complete: bool | None = None
+    # 仅供本次经典扫描与实时复核，独立于硬链接的容量归属，不进入 JSON 或 Run。
+    _review_stamp: int | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.safety not in SAFETY_LEVELS:

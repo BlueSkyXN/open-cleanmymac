@@ -71,6 +71,50 @@ class AIBrowserCacheTests(unittest.TestCase):
         self.assertEqual(len(result.items), 2)
         self.assertTrue(all(not item.actionable for item in result.items))
 
+    def test_cache_storage_requires_exact_review_even_when_idle(self) -> None:
+        roots = {self.cache(base / "Default/Service Worker/CacheStorage")
+                 for base in (self.mcp, self.gemini)}
+        items = self.scan().items
+        self.assertEqual({item.path for item in items}, roots)
+        self.assertTrue(all(item.safety == "confirm" and item.requires_explicit_selection for item in items))
+        self.assertEqual(select_cleanup_items(items, select_all_safe=True, include_confirm=True), [])
+        points = [p for p in AI_TOOL_JUNK if p.category in {"Gemini 临时", "chrome-devtools-mcp"}]
+        with mock.patch("openclean.engine.capture_process_snapshot", return_value=ProcessSnapshot(())):
+            direct = scan_points(points).items
+        self.assertEqual({item.path for item in direct}, roots)
+        self.assertTrue(all(item.safety == "confirm" and item.requires_explicit_selection for item in direct))
+
+    def test_offline_storage_keeps_the_protection_reason(self) -> None:
+        target = self.cache(self.mcp / "Default/Service Worker/CacheStorage")
+        (target / "keep").write_bytes(b"protected")
+        item, = self.scan(ignore=IgnoreRules(["/keep"])).items
+        self.assertFalse(item.actionable)
+        self.assertIn("离线资源", item.note)
+        self.assertIn("忽略/保护路径", item.note)
+
+    def test_cli_same_scope_for_literal_and_file_with_or_without_running_owner(self) -> None:
+        target = self.cache(self.mcp / "Default/Cache")
+        rules = self.home / "rules.json"
+        rules.write_text('{"schema_version":1}')
+        manifest = self.home / "targets.json"
+        manifest.write_text(json.dumps([str(target)]))
+        for active in (True, False):
+            for flag, value in (("--select", target), ("--select-file", manifest)):
+                commands = [f"python3 -m openclean clean ai {flag} {value}"]
+                if active:
+                    commands.append(f"Google Chrome --user-data-dir={self.mcp}")
+                with mock.patch.dict(DOMAINS, {"ai": self.points}), \
+                        mock.patch("openclean.engine.capture_process_snapshot",
+                                   return_value=ProcessSnapshot(tuple(commands))), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    status = main(["clean", "ai", flag, str(value), "--json", "--rules", str(rules)])
+                payload = json.loads(output.getvalue())
+                self.assertEqual(status, 2 if active else 0)
+                if active:
+                    self.assertIn("正在运行", payload["error"]["message"])
+                else:
+                    self.assertTrue(payload["categories"][0]["items"][0]["preselected"])
+
     def test_legacy_dawn_cache_is_an_exact_optional_directory(self) -> None:
         expected = self.cache(self.mcp / "Default/DawnCache")
         self.cache(self.mcp / "Default/DawnCache-backup")

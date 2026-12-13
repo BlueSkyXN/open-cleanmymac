@@ -12,12 +12,14 @@ import os
 import stat
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .cleanup_guards import CleanupGuardContext
 from .codex_artifacts import transient_relation
+from .filesystem import entry_stamp
 from .docker import (
     DockerPruneError,
     DockerTargetError,
@@ -30,7 +32,7 @@ from .macos import (
     nonprivileged_action_block_reason,
     symlink_component,
 )
-from .models import FileFacts, FileIdentity, Item, ScanResult, normalize_path
+from .models import FileFacts, FileIdentity, Item, ScanIssue, ScanResult, normalize_path
 from .predicates import Predicate, ProtectionGate
 from .processes import OpenFileDetectionError, capture_open_file_snapshot, capture_process_snapshot
 from .project_artifacts import assess_project_artifact
@@ -43,6 +45,63 @@ class SelectionError(ValueError):
 
 class CleanupSafetyError(RuntimeError):
     pass
+
+
+def batch_conflict(items: Iterable[Item]) -> str:
+    """清空废纸篓会永久删除同批刚移入的文件，禁止依赖执行顺序。"""
+    moves = empties = False
+    for item in items:
+        if item.resource_kind == "filesystem":
+            if item.domain == "trash":
+                empties = True
+            else:
+                moves = True
+        if moves and empties:
+            return "请分开执行移入和清空废纸篓。清空会永久删除刚移入的文件。"
+    return ""
+
+
+def incomplete_scan_block_reason(
+    selected: list[Item], issues: Iterable[ScanIssue], *, cancelled: bool, exact: bool,
+) -> str:
+    """仅已完整计量、可单独复核且与漏扫范围无关的精确移动可继续。"""
+    if cancelled:
+        return "扫描已取消，未执行清理。"
+    if not exact:
+        return "扫描不完整，已停止批量清理。请缩小范围或修复扫描问题后重试。"
+    if any(item.domain == "trash" or item.resource_kind != "filesystem"
+           or item._review_stamp is None or item.measurement_complete is False
+           or item.excluded_paths or item.cross_device_paths for item in selected):
+        return "扫描不完整，仅支持单独核实的文件移动。请重新扫描后再执行此操作。"
+
+    def folded(path: Path) -> Path:
+        # 未确认卷的大小写与规范化语义时，宁可把别名看作重叠。
+        path = Path(unicodedata.normalize("NFD", str(normalize_path(path)).casefold()))
+        if path.is_relative_to("/private/var/folders"):
+            return Path("/var/folders") / path.relative_to("/private/var/folders")
+        return path
+
+    failures = set()
+    ancestors = set()
+    for issue in issues:
+        if not issue.blocking:
+            continue
+        # 项目发现跳过的分支不进入已独立完整计量的产物目录。
+        if issue.code == "project_depth_limit" and all(i.domain == "project" for i in selected):
+            continue
+        if issue.path is None or issue.code not in {
+            "permission_denied", "filesystem_error", "path_disappeared",
+            "dataless_directory_skipped", "project_content_check_failed",
+        }:
+            return "无法确认扫描问题的影响范围，未执行清理。"
+        path = folded(issue.path)
+        failures.add(path)
+        ancestors.update(path.parents)
+    for item in selected:
+        path = folded(item.path)
+        if path in failures or path in ancestors or not failures.isdisjoint(path.parents):
+            return "扫描问题涉及已选路径，请重新扫描并核实整个选择。"
+    return ""
 
 
 _SUCCESS_STATUSES = frozenset({"moved_to_trash", "deleted", "pruned"})
@@ -169,7 +228,10 @@ def select_cleanup_items(
             )
         selected_keys.add(_item_key(item))
 
-    return [item for item in candidates if _item_key(item) in selected_keys]
+    selected = [item for item in candidates if _item_key(item) in selected_keys]
+    if conflict := batch_conflict(selected):
+        raise SelectionError(conflict)
+    return selected
 
 
 def with_cleanup_selection(
@@ -422,11 +484,29 @@ def _is_trash_root(path: Path, uid: int) -> bool:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _AuditedEntry:
     relative_parts: tuple[str, ...]
     identity: FileIdentity
-    is_directory: bool
+    mode: int
+    size: int
+    blocks: int
+    mtime_ns: int
+    ctime_ns: int
+    links: int
+
+    @property
+    def is_directory(self) -> bool:
+        return stat.S_ISDIR(self.mode)
+
+    def matches_file(self, current: os.stat_result, removed_links: int) -> bool:
+        # 同一批次先删除另一个硬链接会更新 ctime 和链接数，仍需逐项核对内容元数据。
+        return (
+            current.st_mode == self.mode and current.st_size == self.size
+            and current.st_blocks == self.blocks and current.st_mtime_ns == self.mtime_ns
+            and current.st_nlink == self.links - removed_links
+            and (removed_links > 0 or current.st_ctime_ns == self.ctime_ns)
+        )
 
 
 def _audit_descendants(
@@ -436,7 +516,9 @@ def _audit_descendants(
     expected_uid: int,
     *,
     expected_root_identity: FileIdentity | None = None,
-) -> tuple[_AuditedEntry, ...]:
+    measure: bool = False,
+    collect: bool = False,
+) -> tuple[tuple[_AuditedEntry, ...], int]:
     def validate_directory(directory: Path, stat_result: os.stat_result) -> None:
         if stat.S_ISLNK(stat_result.st_mode) or not stat.S_ISDIR(
             stat_result.st_mode
@@ -459,6 +541,7 @@ def _audit_descendants(
             )
 
     audited: list[_AuditedEntry] = []
+    stamp = 0
     stack = [(root, ())]
     while stack:
         directory, directory_parts = stack.pop()
@@ -468,6 +551,8 @@ def _audit_descendants(
         try:
             live_stat = os.fstat(directory_fd)
             validate_directory(directory, live_stat)
+            if not directory_parts and measure:
+                stamp = entry_stamp(root, live_stat)
             if (
                 not directory_parts
                 and expected_root_identity is not None
@@ -503,25 +588,26 @@ def _audit_descendants(
                 raise CleanupSafetyError(
                     f"发现 macOS dataless/疑似云占位文件：{path}"
                 )
-            audited.append(
-                _AuditedEntry(
-                    relative_parts=relative_parts,
-                    identity=FileIdentity.from_stat(stat_result),
-                    is_directory=stat.S_ISDIR(stat_result.st_mode),
+            if measure:
+                stamp ^= entry_stamp(path, stat_result)
+            if collect:
+                audited.append(
+                    _AuditedEntry(
+                        relative_parts=relative_parts,
+                        identity=FileIdentity.from_stat(stat_result),
+                        mode=stat_result.st_mode, size=stat_result.st_size, blocks=stat_result.st_blocks,
+                        mtime_ns=stat_result.st_mtime_ns, ctime_ns=stat_result.st_ctime_ns,
+                        links=stat_result.st_nlink,
+                    )
                 )
-            )
             if stat.S_ISLNK(stat_result.st_mode):
                 continue
             if stat.S_ISDIR(stat_result.st_mode):
                 if stat_result.st_dev != root_device:
                     raise CleanupSafetyError(f"目录包含其他文件系统：{path}")
                 stack.append((path, relative_parts))
-    return tuple(
-        sorted(
-            audited,
-            key=lambda entry: (-len(entry.relative_parts), entry.relative_parts),
-        )
-    )
+    audited.sort(key=lambda entry: (-len(entry.relative_parts), entry.relative_parts))
+    return tuple(audited), stamp
 
 
 def _audit_item(
@@ -583,13 +669,22 @@ def _audit_item(
             raise CleanupSafetyError(move_reason)
     _validate_startup_item(item, path)
     if stat.S_ISDIR(stat_result.st_mode):
-        _audit_descendants(path, stat_result.st_dev, protection, uid)
+        _, stamp = _audit_descendants(
+            path, stat_result.st_dev, protection, uid, expected_root_identity=item.identity,
+            measure=item._review_stamp is not None,
+        )
+    else:
+        stamp = entry_stamp(path, stat_result)
     if item.domain == "project":
         if item.project_root is None:
             raise CleanupSafetyError("项目产物缺少所属项目，需重新扫描")
         artifact = assess_project_artifact(path, item.project_root, protection)
         if artifact.block_reason:
             raise CleanupSafetyError(artifact.block_reason)
+        if artifact.review_reason and not (
+            item.requires_explicit_selection and item.safety in {"confirm", "critical"}
+        ):
+            raise CleanupSafetyError(f"{artifact.review_reason}，请重新扫描并逐项确认")
     assessment = guards.assess(
         path,
         process_markers=item.running_process_markers,
@@ -608,6 +703,8 @@ def _audit_item(
         raise CleanupSafetyError("updater 版本状态已变化，需重新扫描后再决定")
     if assessment.block_reason:
         raise CleanupSafetyError(assessment.block_reason)
+    if item._review_stamp is not None and stamp != item._review_stamp:
+        raise CleanupSafetyError(f"扫描后内容或元数据已变化，请重新审阅 {path}")
     return stat_result
 
 
@@ -910,10 +1007,10 @@ def _move_to_trash(
 ) -> CleanupOutcome:
     assert item.path is not None
     path = normalize_path(item.path)
-    _audit_item(item, protection, home, uid, _live_guard_context(protection, home, process_runner))
+    checked = _audit_item(item, protection, home, uid, _live_guard_context(protection, home, process_runner))
     trash = normalize_path(trash_resolver(path))
     if item.cleanup_scope != "codex-transient":
-        _audit_item(
+        checked = _audit_item(
             item,
             protection,
             home,
@@ -977,6 +1074,9 @@ def _move_to_trash(
         source_identity = source_facts.identity
         if item.identity is not None and source_identity != item.identity:
             raise CleanupSafetyError(f"移动前 inode 已变化：{path}")
+        if (item._review_stamp is not None and checked is not None
+                and entry_stamp(path, source_stat) != entry_stamp(path, checked)):
+            raise CleanupSafetyError(f"移动前内容或元数据已变化，请重新审阅 {path}")
         _validate_trash_directory_stat(
             trash,
             os.fstat(trash_fd),
@@ -1102,13 +1202,16 @@ def _empty_trash(
         raise CleanupSafetyError(f"Trash 根目录 inode 已变化：{root}")
     root_identity = FileIdentity.from_stat(root_stat)
     try:
-        snapshot = _audit_descendants(
+        snapshot, stamp = _audit_descendants(
             root,
             root_stat.st_dev,
             protection,
             uid,
             expected_root_identity=root_identity,
+            measure=item._review_stamp is not None, collect=True,
         )
+        if item._review_stamp is not None and stamp != item._review_stamp:
+            raise CleanupSafetyError(f"废纸篓内容已变化，请重新审阅 {root}")
     except Exception:
         os.close(root_fd)
         raise
@@ -1120,6 +1223,7 @@ def _empty_trash(
     failures: list[str] = []
     deleted_count = 0
     disappeared_count = 0
+    removed_links: dict[FileIdentity, int] = {}
     live_root_stat = os.fstat(root_fd)
     if FileFacts(path=root, stat=live_root_stat).is_dataless:
         os.close(root_fd)
@@ -1151,10 +1255,17 @@ def _empty_trash(
                 raise CleanupSafetyError(
                     f"审计后类型已变化：{root / relative_path}"
                 )
+            if FileFacts(root / relative_path, current_stat).is_probable_cloud_placeholder:
+                raise CleanupSafetyError(f"审计后变成了云占位对象：{root / relative_path}")
             if entry.is_directory:
                 os.rmdir(name, dir_fd=parent_fd)
             else:
+                removed = removed_links.get(entry.identity, 0)
+                if not entry.matches_file(current_stat, removed):
+                    raise CleanupSafetyError(f"审计后文件已变化，请重新审阅 {root / relative_path}")
                 os.unlink(name, dir_fd=parent_fd)
+                if entry.links > 1:
+                    removed_links[entry.identity] = removed + 1
             deleted_count += 1
         except FileNotFoundError:
             disappeared_count += 1
@@ -1269,6 +1380,12 @@ def execute_cleanup(
     selected = list(items)
     if not selected:
         return CleanupReport()
+    if conflict := batch_conflict(selected):
+        return CleanupReport([
+            CleanupOutcome(item, "blocked" if item.resource_kind == "filesystem" else "not_run",
+                           message=conflict)
+            for item in selected
+        ])
     home = normalize_path(home or Path.home())
     uid = os.getuid() if uid is None else uid
     guards = _live_guard_context(protection, home, process_runner)

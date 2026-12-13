@@ -109,6 +109,11 @@ class ProjectPurgeTests(unittest.TestCase):
             os.utime(marker, (now, now))
             for name in ("node_modules", ".venv", "DerivedData", ".mypy_cache"):
                 _write_artifact(project / name, now - 8 * SECONDS_PER_DAY)
+            (project / "Package.swift").write_text("// swift-tools-version: 5.9")
+            cfg = project / ".venv/pyvenv.cfg"
+            cfg.write_text("home = /usr/bin")
+            for path in (cfg, cfg.parent):
+                os.utime(path, (now - 8 * SECONDS_PER_DAY,) * 2)
             result = scan_project_artifacts([project], now=now)
             self.assertEqual(len(result.items), 4)
             stdout = io.StringIO()
@@ -399,9 +404,10 @@ class ProjectPurgeTests(unittest.TestCase):
                 payload["projects"][0]["artifacts"][0]["artifact_name"],
                 "node_modules",
             )
-            self.assertTrue(
-                payload["projects"][0]["artifacts"][0]["preselected"]
-            )
+            item = payload["projects"][0]["artifacts"][0]
+            self.assertFalse(item["preselected"])
+            self.assertTrue(item["requires_explicit_selection"])
+            self.assertEqual(item["safety"], "confirm")
 
     def test_cli_force_is_rejected_without_deleting(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,7 +9,7 @@
    [!] Docker Local Volumes               11.9GB  需重点确认 不可执行
        docker:volumes
        [不可执行: Local Volumes 永远拒绝 prune]
-   [x] pip / uv caches                     5.0GB  可选择     可审阅
+   [x] pip 缓存                            5.0GB  可选择     可审阅
        /tmp/openclean-demo/pip
    [x] Homebrew downloads                  1.6GB  可选择     可审阅
        /tmp/openclean-demo/homebrew
@@ -198,15 +198,8 @@
     <text x="94" y="207" fill="#24292f">p</text>
     <text x="104" y="207" fill="#24292f">i</text>
     <text x="114" y="207" fill="#24292f">p</text>
-    <text x="134" y="207" fill="#24292f">/</text>
-    <text x="154" y="207" fill="#24292f">u</text>
-    <text x="164" y="207" fill="#24292f">v</text>
-    <text x="184" y="207" fill="#24292f">c</text>
-    <text x="194" y="207" fill="#24292f">a</text>
-    <text x="204" y="207" fill="#24292f">c</text>
-    <text x="214" y="207" fill="#24292f">h</text>
-    <text x="224" y="207" fill="#24292f">e</text>
-    <text x="234" y="207" fill="#24292f">s</text>
+    <text x="134" y="207" fill="#24292f">缓</text>
+    <text x="154" y="207" fill="#24292f">存</text>
     <text x="454" y="207" fill="#24292f">5</text>
     <text x="464" y="207" fill="#24292f">.</text>
     <text x="474" y="207" fill="#24292f">0</text>

@@ -1,7 +1,4 @@
-"""Item snapshots retain every field because detectors and classic actions still use Item.
-
-Semantic Finding fields supplement the snapshot; they do not replace its data.
-"""
+"""保存 Item 的持久化证据。单次审阅的变化检测仅在当前进程有效。"""
 from __future__ import annotations
 
 from dataclasses import fields
@@ -20,6 +17,9 @@ from ..core.models import (
 from ..models import FileIdentity, Item
 from ..core.serialization import decode_dataclass
 
+_SNAPSHOT_FIELDS = tuple(f.name for f in fields(Item) if f.name != "_review_stamp")
+
+
 def _encode(value: Any) -> Any:
     """把 Item 字段值编码为 JSON 安全类型。"""
     if isinstance(value, Path):
@@ -36,13 +36,13 @@ def _encode(value: Any) -> Any:
 
 
 def item_to_payload(item: Item) -> dict[str, Any]:
-    """完整、JSON 安全的 Item 字段快照（无损）。"""
-    return {f.name: _encode(getattr(item, f.name)) for f in fields(item)}
+    """只编码可持久化的 Item 证据，保留既有 Run 格式。"""
+    return {name: _encode(getattr(item, name)) for name in _SNAPSHOT_FIELDS}
 
 
 def item_from_payload(payload: dict[str, Any]) -> Item:
     """从快照精确重建 Item；由 ``Item.__post_init__`` 兜底校验不变量。"""
-    if not isinstance(payload, dict) or set(payload) != {f.name for f in fields(Item)}:
+    if not isinstance(payload, dict) or set(payload) != set(_SNAPSHOT_FIELDS):
         raise ValueError("Item evidence must contain exactly the complete snapshot fields")
     return decode_dataclass(Item, payload, "evidence.payload")
 
@@ -62,7 +62,7 @@ def finding_from_item(
     evidence_kind: str | None = None,
     do_not_do: tuple[str, ...] = (),
 ) -> Finding:
-    """把 ``Item`` 投影为 ``Finding``（语义字段 + 无损 payload 快照）。"""
+    """把 ``Item`` 投影为 ``Finding``，保留语义字段和持久化证据。"""
     kind = evidence_kind if evidence_kind is not None else default_evidence_kind(item)
     block_reasons = (
         (item.action_block_reason,)

@@ -47,17 +47,38 @@ class ProcessSnapshotTests(unittest.TestCase):
             return subprocess.CompletedProcess(
                 command,
                 0,
-                "/Applications/Xcode.app/Contents/MacOS/Xcode\n"
-                "/usr/bin/python worker.py\n",
+                f"{os.getpid()} python -m openclean clean ai --select /sample/codex\n"
+                f"{os.getpid() + 1} /Applications/Xcode.app/Contents/MacOS/Xcode\n"
+                f"{os.getpid() + 2} /usr/bin/python worker.py\n",
                 "",
             )
 
         snapshot = capture_process_snapshot(runner=runner)
 
-        self.assertEqual(calls[0][0], ["/bin/ps", "-axo", "command="])
+        self.assertEqual(calls[0][0], ["/bin/ps", "-axo", "pid=,command="])
         self.assertTrue(snapshot.any_running(("xcode.app",)))
         self.assertFalse(snapshot.any_running(("codex",)))
         self.assertEqual(len(snapshot.commands), 2)
+
+    def test_review_arguments_do_not_hide_an_actual_owner(self) -> None:
+        marker = "chrome-devtools-mcp"
+        path = f"/fixture/{marker}/Default/Cache"
+        passive = (
+            f"python3 -B -m openclean clean ai --select {path}",
+            f"/bin/zsh -lc '/bin/openclean clean ai --select {path}'",
+            f"/bin/ls -la {path}",
+        )
+        active = (
+            f"node /fixture/node_modules/{marker}/cli.js",
+            f"Google Chrome --user-data-dir={path}",
+            f"/bin/sh -c 'openclean scan && node {marker}'",
+            f"/bin/zsh -lc 'openclean scan $(node {marker})'",
+            f"/bin/sh -c 'openclean scan `node {marker}`'",
+            f"python3 /fixture/{marker}/openclean clean --json",
+            f"python3 /fixture/openclean clean-worker {marker}",
+            f"openclean scan --user-data-dir={path}",
+        )
+        self.assertEqual(ProcessSnapshot(passive + active).matching_commands((marker,)), active)
 
     def test_capture_failure_and_timeout_are_explicit(self) -> None:
         with self.assertRaisesRegex(ProcessDetectionError, "ps failed"):

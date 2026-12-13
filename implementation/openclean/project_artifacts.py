@@ -29,6 +29,53 @@ ZIG_ARTIFACTS = frozenset({".zig-cache", "zig-out"})
 class ArtifactAssessment:
     block_reason: str = ""
     complete: bool = True
+    review_reason: str = ""
+
+
+def _review_reason(path: Path, inspection: PathInspection, *, bytecode_only: bool) -> str:
+    """同名目录缺少相邻项目或生成文件证据时，只允许逐项审阅。"""
+    def regular(marker: Path) -> bool:
+        try:
+            facts = inspection.checked_path(marker)
+        except FileNotFoundError:
+            return False
+        return stat.S_ISREG(facts.stat.st_mode)
+
+    parent = path.parent
+    name = path.name
+    if name in {".terraform", ".swiftpm", ".gradle"}:
+        return "工具工作目录可能包含配置或状态，请确认保留范围"
+    if name == "vendor":
+        if not (
+            (regular(parent / "go.mod") and regular(path / "modules.txt"))
+            or (regular(parent / "composer.json") and regular(path / "composer/installed.json"))
+        ):
+            return "缺少配套的 Go 或 Composer 依赖记录，无法确认 vendor 的用途"
+    elif name == "target":
+        if not any(regular(parent / marker) for marker in ("Cargo.toml", "pom.xml", "build.sbt")):
+            return "未找到相邻的 Cargo、Maven 或 sbt 项目标记"
+    elif name == "node_modules":
+        if not (regular(parent / "package.json") or any(
+            regular(path / marker) for marker in (".package-lock.json", ".modules.yaml", ".yarn-integrity")
+        )):
+            return "缺少 package.json 和包管理器安装记录"
+    elif name in {".venv", "venv"}:
+        if not regular(path / "pyvenv.cfg"):
+            return "未找到 pyvenv.cfg，无法确认 Python 环境"
+    elif name == "Pods":
+        if not (regular(parent / "Podfile") and regular(path / "Manifest.lock")):
+            return "缺少 Podfile 或 Pods/Manifest.lock"
+    elif name in {".build", "DerivedData"}:
+        if not regular(parent / "Package.swift") and not (
+            name == "DerivedData" and regular(path / "info.plist")
+        ):
+            return "缺少 Swift Package 或 Xcode 生成记录"
+    elif name.startswith("cmake-build-"):
+        if not regular(path / "CMakeCache.txt"):
+            return "缺少 CMakeCache.txt"
+    elif name in {"pycache", "__pycache__"} and not bytecode_only:
+        return "目录内含 Python 字节码以外的内容"
+    return ""
 
 
 def artifact_name(path: Path) -> str:
@@ -189,8 +236,18 @@ def assess_project_artifact(
             marker = inspection.checked_path(path.parent / "build.zig")
             if not stat.S_ISREG(marker.stat.st_mode):
                 raise InspectionError("Zig 产物缺少普通 build.zig 文件")
+        bytecode_only = True
         for facts in inspection.tree(path):
             name = facts.path.name.casefold()
+            if path.name in {"pycache", "__pycache__"} and not (
+                name.endswith(".pyc") and stat.S_ISREG(facts.stat.st_mode)
+            ):
+                bytecode_only = False
+            # 候选也可能是包含 .terraform 的上级产物，例如 node_modules。
+            if name.endswith((".tfstate", ".tfstate.backup")) and any(
+                part.casefold() == ".terraform" for part in facts.path.parts[len(path.parts) - 1:-1]
+            ):
+                return ArtifactAssessment("目录内含 Terraform 状态文件，请保留原位")
             if name == ".git":
                 return ArtifactAssessment("产物内含嵌套 Git 仓库标记，不能按可重建目录清理")
             if name.endswith("-keypair.json"):
@@ -209,6 +266,6 @@ def assess_project_artifact(
             directory = _git_directory(marker, inspection)
             if _tracked_content(path, parent, directory, inspection):
                 return ArtifactAssessment("产物内含 Git 索引跟踪内容，不能按可重建目录清理")
+        return ArtifactAssessment(review_reason=_review_reason(path, inspection, bytecode_only=bytecode_only))
     except (OSError, ValueError) as exc:
         return ArtifactAssessment(f"无法完成项目产物内容检查：{exc}", complete=False)
-    return ArtifactAssessment()

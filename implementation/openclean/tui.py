@@ -4,11 +4,12 @@ from __future__ import annotations
 import curses
 from dataclasses import dataclass
 
+from .cleanup import batch_conflict
 from .engine import human
 from .diagnostic_review import EvidenceEntry, EvidenceIndex
 from .models import Item
 from .terminal_ui import (
-    clip_cells, draw_footer, draw_small_screen, draw_text, init_styles,
+    ConfirmationList, clip_cells, draw_footer, draw_small_screen, draw_text, init_styles,
     pad_cells, safety_label, small_screen, wrap_cells,
 )
 
@@ -482,12 +483,20 @@ def _draw_items(
     screen.refresh()
 
 
+def _confirmation_list(selected: tuple[Item, ...]) -> ConfirmationList:
+    return ConfirmationList(
+        f"{'永久删除' if item.domain == 'trash' or item.resource_kind == 'docker' else '移入废纸篓'}"
+        f"  {human(item.size):>10}  {item.path or item.identifier}" for item in selected
+    )
+
+
 def _draw_confirmation(
     screen,
     groups: tuple[ReviewGroup, ...],
     selected_keys: set,
     title: str,
     allow_execution: bool,
+    listing: ConfirmationList | None = None,
 ) -> None:
     screen.erase()
     height, width = screen.getmaxyx()
@@ -501,22 +510,24 @@ def _draw_confirmation(
         f"选择 {len(selected)} 项，共 {human(sum(item.size for item in selected))}",
         width,
     )
-    if allow_execution:
-        message = "按 Y 确认执行；按 N/Esc 返回；按 Q 取消。"
+    conflict = batch_conflict(selected)
+    if conflict:
+        message = "Esc 返回列表修改 · Q 取消"
+    elif allow_execution:
+        message = "按 Y 确认执行 · N/Esc 返回列表 · Q 取消"
     else:
-        message = "按 Enter 提交选择预览，Esc 返回修改。"
+        message = "按 Enter 提交选择预览 · Esc 返回列表 · Q 取消"
     footer = draw_footer(screen, message)
-    warnings = [line for warning in ("普通项进入同卷 Trash。", "Trash/Docker prune 是永久删除操作。")
-                for line in wrap_cells(warning, width - 2)]
-    warning_start = footer - 1 - len(warnings)
-    available = max(0, warning_start - 5)
-    for row, item in enumerate(selected[:available], 4):
-        _safe_add(screen, row, 1, f"{human(item.size):>10}  {item.path or item.identifier}", width)
-    if len(selected) > available:
-        _safe_add(screen, warning_start - 1, 1, f"另 {len(selected) - available} 项；返回列表可逐项检查", width, "muted")
+    permanent = sum(item.domain == "trash" or item.resource_kind == "docker" for item in selected)
+    notice = conflict or (
+        f"包含 {permanent} 项永久删除操作，执行后无法从废纸篓恢复。"
+        if permanent else "无永久删除 · 移入同卷废纸篓立即释放 0 B"
+    )
+    warnings = wrap_cells(notice, width - 2)
+    warning_start = footer - len(warnings)
+    (listing or _confirmation_list(selected)).draw(screen, warning_start)
     for row, line in enumerate(warnings, warning_start):
         _safe_add(screen, row, 1, line, width, "warning")
-    _safe_add(screen, footer - 1, 1, "移动到废纸篓不等于已释放空间。", width, "muted")
     screen.refresh()
 
 
@@ -585,6 +596,7 @@ def _run_review(
     evidence_cursor = 0
     evidence_return_mode = "items"
     evidence_page = 1
+    confirmation = ConfirmationList(())
     mode = "groups"
 
     while True:
@@ -612,6 +624,7 @@ def _run_review(
                 selected_keys,
                 title,
                 allow_execution,
+                confirmation,
             )
         elif mode == "details":
             detail_offset, detail_maximum = _draw_item_details(
@@ -644,6 +657,7 @@ def _run_review(
             elif key in {ord("a"), ord("A")}:
                 _toggle_items(_actionable(groups), selected_keys)
             elif key in {curses.KEY_ENTER, 10, 13}:
+                confirmation = _confirmation_list(_selected_items(groups, selected_keys))
                 mode = "confirm"
             elif key == 27:
                 return ReviewResult((), False, False, True)
@@ -719,9 +733,13 @@ def _run_review(
             continue
 
         if mode == "confirm":
+            if confirmation.scroll(key):
+                continue
             selected = _selected_items(groups, selected_keys)
             if key in {27, ord("n"), ord("N")}:
                 mode = "groups"
+            elif batch_conflict(selected):
+                continue
             elif not allow_execution and key in {
                 curses.KEY_ENTER,
                 10,

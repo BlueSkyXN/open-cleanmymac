@@ -222,7 +222,7 @@ def _clean_items():
         Item(
             path=Path("/tmp/openclean-demo/pip"),
             size=5_400_000_000,
-            category="pip / uv caches",
+            category="pip 缓存",
             safety="safe",
             preselected=True,
             domain="developer",
