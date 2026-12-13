@@ -5,7 +5,7 @@
 macOS 磁盘清理 CLI · 安装后的命令名为 **`openclean`**
 
 [![CI](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml)
-[![Version 0.24.0a5 Alpha](https://img.shields.io/badge/version-0.24.0a5_Alpha-orange)](CHANGELOG.md)
+[![Version 0.24.0a6 Alpha](https://img.shields.io/badge/version-0.24.0a6_Alpha-orange)](CHANGELOG.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![macOS](https://img.shields.io/badge/platform-macOS-111111?logo=apple&logoColor=white)](docs/PREVIEW.md)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -46,7 +46,7 @@ fail-closed，不会伪报成功。
 上图由当前 Clean TUI 的生产绘制函数生成，使用固定合成候选。更多画面见
 [docs/PREVIEW.md](docs/PREVIEW.md)。
 
-> 当前 Alpha 预发行版为 `0.24.0a5`。
+> 当前源码版本为 `0.24.0a6` Alpha。升级前请查看[清理保护的变化](#清理保护)。
 > 完整范围与 JSON/Run 版本见 [Agent Runtime 当前状态](docs/AGENT_RUNTIME_STATUS.md)。
 
 `scan --domain system` 和 `clean junk` 可以发现 ZCode Bash 输出。
@@ -115,13 +115,14 @@ updater 根及同路径合并保留版本复核和 `critical` 确认；硬链接
 
 ### 安装 GitHub 预发行包
 
-使用 GitHub CLI 下载 `0.24.0a5` 的发行包和校验文件。
+在 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases) 确认版本后，
+使用 GitHub CLI 下载发行包和校验文件。以下命令以 `0.24.0a6` 为例。
 
 ```bash
-gh release download v0.24.0a5 --repo BlueSkyXN/open-cleanmymac --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
+gh release download v0.24.0a6 --repo BlueSkyXN/open-cleanmymac --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-deps ./open_cleanmymac-0.24.0a5-py3-none-any.whl
+.venv/bin/python -m pip install --no-deps ./open_cleanmymac-0.24.0a6-py3-none-any.whl
 .venv/bin/openclean --version
 .venv/bin/openclean strategy list --json
 ```
@@ -192,7 +193,9 @@ Clean、Purge 和 Analyze 在主菜单中保留本次全屏勾选。提交完整
 输入 `--yes` 可执行列出的选择，含 critical 项还需输入 `!`。命令行直接调用仍按启动参数授权。
 Optimize 显示两项维护任务的可用性。非 TTY 无参数启动输出帮助。
 
-### 当前源码的清理保护（尚未发布）
+### 清理保护
+
+从 `0.24.0a6` 起，批量选择和执行前复核有以下变化。
 
 - **分开移动与清空。** 全分类 Clean 的批选跳过废纸篓。清空请单独用 `clean trash`，
   执行前核对卷与内容。清空会永久删除其中的文件，包括此前移入的文件。执行中发现文件

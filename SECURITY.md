@@ -7,7 +7,7 @@
 `openclean` 会枚举、移动，并在特定命令下永久删除文件。安全缺陷可能导致数据丢失。
 请不要在公开 issue 中提交可利用细节、真实目录树、规则文件、用户名、token 或其他隐私数据。
 
-当前版本为 `0.24.0a5` Alpha，许可证为 [GPL-3.0](LICENSE)。GitHub Releases 是唯一发行渠道，
+当前源码版本为 `0.24.0a6` Alpha，许可证为 [GPL-3.0](LICENSE)。GitHub Releases 是唯一发行渠道，
 具体发布状态以发行页为准；项目不通过 PyPI、Homebrew 或其他包管理器分发。
 发行包应对应不可变 tag、通过检查的 commit 和随包 SHA-256，不以同版本号的本地修改包代替官方附件。
 
@@ -28,8 +28,8 @@ report 中提供：受影响版本和 macOS 版本、最小复现步骤、预期
 
 | 版本 | 状态 |
 |---|---|
-| `0.24.0a5` | 当前 Alpha 预发行版，已知限制见能力地图 |
-| `0.24.0a2`–`0.24.0a4` | 历史 Alpha，逐版变化见 CHANGELOG |
+| `0.24.0a6` | 当前 Alpha，已知限制见能力地图 |
+| `0.24.0a2`–`0.24.0a5` | 历史 Alpha，逐版变化见 CHANGELOG |
 | `0.24.0a1` | 有嵌套清理计划脱敏遗漏；请升级，旧附件不回写 |
 | `0.23.x` 及更早 | 历史基线；请先复现于当前版本 |
 
@@ -58,6 +58,7 @@ Docker context 元数据、未签名规则和未实现的特权路径。
 
 - 默认扫描和预览只读；ignore/config 写入只由对应的显式配置子命令触发。
 - 用户态普通文件通常移动到同卷 Trash；清空 Trash 和 Docker prune 是永久操作。
+- 移入与清空废纸篓须分批执行。扫描不完整时禁止批量清理和永久操作。
 - KnowledgeBase 保护闸在扫描和执行前重复运行。
 - 特权路径、Docker volumes、ApplicationLanguages 修改和 universal binary thinning
   保持 fail-closed。
