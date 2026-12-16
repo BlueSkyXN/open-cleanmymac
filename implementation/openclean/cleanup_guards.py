@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import stat
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +18,8 @@ from .caskroom import CaskScanCache, CaskVersionState, assess_cask_path, caskroo
 from .codex_artifacts import CodexArtifactContext, PROCESS_MARKERS as CODEX_PROCESS_MARKERS, transient_relation
 from .filesystem import lstat_retry, scandir_entries
 from .macos import filesystem_name_matches, filesystem_relative_parts, scan_symlink_anchor, trash_move_volume_block_reason
-from .models import FileFacts, normalize_path
+from .models import FileFacts, ProjectActivity, normalize_path
+from .project_activity import ActivityIndex
 from .predicates import Predicate, ProtectionGate
 from .processes import (OpenFileDetectionError, OpenFileSnapshot, ProcessDetectionError,
                         ProcessSnapshot, capture_open_file_snapshot)
@@ -80,6 +82,14 @@ class CleanupGuardContext:
         self._codex_lock = threading.Lock()
         self._volume_move_reasons: dict[int, str] = {}
         self._volume_lock = threading.Lock()
+        self._project_indexes: dict[str, ActivityIndex] = {}
+
+    def project_activity(self, mode: str, project: Path) -> ProjectActivity:
+        if mode not in self._project_indexes:
+            self._project_indexes[mode] = ActivityIndex(
+                mode, self.protection, home=self.home, now=time.time(),
+            )
+        return self._project_indexes[mode].review(project)
 
     def move_block_reason(self, path: Path, device: int) -> str:
         with self._volume_lock:

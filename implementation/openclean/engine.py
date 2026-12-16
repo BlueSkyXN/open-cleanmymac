@@ -42,6 +42,7 @@ from .models import (
 )
 from .predicates import Predicate, ProtectionGate, SubstringPathPredicate
 from .processes import capture_process_snapshot
+from .project_activity import ActivityIndex, guard_artifact
 from .project_artifacts import (
     ZIG_ARTIFACTS, artifact_name, assess_project_artifact, project_scope_block_reason,
 )
@@ -1813,6 +1814,7 @@ def scan_project_artifacts(
     *,
     include_unmarked_roots: bool = False,
     preselect_age_days: int = 7,
+    activity_guard: str | None = None,
     now: float | None = None,
     on_progress: Callable[[ProgressSnapshot], None] | None = None,
 ) -> ScanResult:
@@ -1838,6 +1840,8 @@ def scan_project_artifacts(
     reference_time = time.time() if now is None else now
     preselect_seconds = preselect_age_days * 24 * 60 * 60
     guards = _scan_guard_context(ignore)
+    activity: ActivityIndex | None = None
+    activity_issues: set[str] = set()
     depth_skips: set[Path] = set()
     scope = {"kind": "project_search_scope", "max_depth": max_depth, "depth_skipped_directories": 0}
     result.diagnostics.append(scope)
@@ -1866,6 +1870,7 @@ def scan_project_artifacts(
         discovery_progress.complete()
 
     def walk_project(project_root: Path, directory: Path, depth: int) -> None:
+        nonlocal activity
         ctl.checkpoint()
         artifact_progress.advance()
         facts = _inspect_path(
@@ -1958,7 +1963,9 @@ def scan_project_artifacts(
                         "不计入可回收容量且默认不选"
                     )
                 elif preselected:
-                    selection_note = f"产物及其内容至少 {preselect_age_days} 天未修改，默认预选"
+                    selection_note = f"产物及其内容至少 {preselect_age_days} 天未修改"
+                    if not activity_guard:
+                        selection_note += "，默认预选"
                 else:
                     selection_note = f"产物或其内容最近 {preselect_age_days} 天内修改，默认不选"
                 item = Item(
@@ -1996,6 +2003,7 @@ def scan_project_artifacts(
                     excluded_paths=measurement.excluded_paths,
                     domain="project",
                 )
+                assessment = None
                 if item.actionable:
                     assessment = assess_project_artifact(
                         child_facts.path, project_root, ignore, checkpoint=ctl.checkpoint,
@@ -2011,12 +2019,32 @@ def scan_project_artifacts(
                             item, safety="confirm", preselected=False, requires_explicit_selection=True,
                             note=f"{assessment.review_reason}。请逐项核对，默认不选。",
                         )
+                    elif assessment.markers:
+                        names = "、".join(name for name, _ in assessment.markers)
+                        item = replace(item, note=f"{item.note}；已核对工具标记：{names}")
                     if not assessment.complete:
                         result.issues.append(ScanIssue(
                             code="project_content_check_failed", message=assessment.block_reason,
                             task="project-artifacts", path=child_facts.path,
                         ))
-                result.items.append(_apply_scan_guards(item, guards, result, ctl.checkpoint))
+                item = _apply_scan_guards(item, guards, result, ctl.checkpoint)
+                if activity_guard:
+                    if activity is None:
+                        activity = ActivityIndex(
+                            activity_guard, ignore, home=Path.home(), now=reference_time, checkpoint=ctl.checkpoint,
+                        )
+                    review = activity.review(project_root)
+                    if assessment is not None:
+                        review = replace(review, markers=assessment.markers, review_reason=assessment.review_reason)
+                    item = guard_artifact(item, review)
+                    for source in review.unavailable:
+                        if source not in activity_issues:
+                            result.issues.append(ScanIssue(
+                                code="project_activity_unavailable", task="project-activity",
+                                message=f"活动保护无法核实 {source}；相关产物保留原位，请核对索引与工作树。",
+                            ))
+                            activity_issues.add(source)
+                result.items.append(item)
                 if hardlinks:
                     result._hardlinks[result.items[-1]] = hardlinks
                 continue

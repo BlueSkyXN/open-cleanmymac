@@ -139,6 +139,29 @@ class FileFacts:
 
 
 @dataclass(frozen=True)
+class ProjectActivity:
+    """单次审阅的保护依据，不保存会话内容、工作目录历史或原始时间。"""
+
+    mode: str
+    worktree: FileIdentity | None
+    indexes: tuple[FileIdentity, ...]
+    matches: tuple[str, ...]
+    issues: tuple[tuple[str, str], ...]
+    markers: tuple[tuple[str, int], ...] = ()
+    review_reason: str = ""
+
+    @property
+    def unavailable(self) -> tuple[str, ...]:
+        return tuple(source for source, _ in self.issues)
+
+    @property
+    def status(self) -> str:
+        if self.matches:
+            return "protected"
+        return "unavailable" if self.unavailable else "unknown"
+
+
+@dataclass(frozen=True)
 class Item:
     """一个已通过扫描策略的候选可清理项。"""
 
@@ -201,6 +224,7 @@ class Item:
     measurement_complete: bool | None = None
     # 仅供本次经典扫描与实时复核，独立于硬链接的容量归属，不进入 JSON 或 Run。
     _review_stamp: int | None = field(default=None, repr=False, compare=False)
+    _project_activity: ProjectActivity | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.safety not in SAFETY_LEVELS:

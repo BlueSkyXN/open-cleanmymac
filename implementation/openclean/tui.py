@@ -8,6 +8,7 @@ from .cleanup import batch_conflict
 from .engine import human
 from .diagnostic_review import EvidenceEntry, EvidenceIndex
 from .models import Item
+from .project_activity import RECOVERY_NOTE
 from .terminal_ui import (
     ConfirmationList, clip_cells, draw_footer, draw_small_screen, draw_text, init_styles,
     pad_cells, safety_label, small_screen, wrap_cells,
@@ -260,6 +261,8 @@ def item_detail_lines(item: Item) -> tuple[str, ...]:
     ]
     if item.requires_explicit_selection:
         lines.append("选择限制：需要逐项精确选择")
+    if item.domain == "project":
+        lines.append(RECOVERY_NOTE)
     if item.requires_privilege:
         lines.append("权限限制：需要尚未实现的特权 helper")
     if item.resource_kind == "filesystem_subset":

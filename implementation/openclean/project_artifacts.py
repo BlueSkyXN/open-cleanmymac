@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .filesystem import scandir_entries
+from .filesystem import entry_stamp, scandir_entries
 from .macos import filesystem_case_sensitive, filesystem_name_matches, scan_symlink_anchor
 from .models import normalize_path
 from .path_inspection import InspectionError, PathInspection
@@ -30,16 +30,21 @@ class ArtifactAssessment:
     block_reason: str = ""
     complete: bool = True
     review_reason: str = ""
+    markers: tuple[tuple[str, int], ...] = ()
 
 
-def _review_reason(path: Path, inspection: PathInspection, *, bytecode_only: bool) -> str:
+def _review_reason(path: Path, inspection: PathInspection, *,
+                   bytecode_only: bool, markers: list[tuple[str, int]]) -> str:
     """同名目录缺少相邻项目或生成文件证据时，只允许逐项审阅。"""
     def regular(marker: Path) -> bool:
         try:
             facts = inspection.checked_path(marker)
         except FileNotFoundError:
             return False
-        return stat.S_ISREG(facts.stat.st_mode)
+        if not stat.S_ISREG(facts.stat.st_mode):
+            return False
+        markers.append((marker.name, entry_stamp(marker, facts.stat)))
+        return True
 
     parent = path.parent
     name = path.name
@@ -231,11 +236,13 @@ def assess_project_artifact(
     if path == project_root or not path.is_relative_to(project_root) or not artifact_name(path):
         return ArtifactAssessment("项目产物范围已不再有效")
     inspection = PathInspection(protection, checkpoint=checkpoint, max_entries=max_entries, timeout=timeout)
+    markers = []
     try:
         if path.name in ZIG_ARTIFACTS:
             marker = inspection.checked_path(path.parent / "build.zig")
             if not stat.S_ISREG(marker.stat.st_mode):
                 raise InspectionError("Zig 产物缺少普通 build.zig 文件")
+            markers.append(("build.zig", entry_stamp(marker.path, marker.stat)))
         bytecode_only = True
         for facts in inspection.tree(path):
             name = facts.path.name.casefold()
@@ -266,6 +273,7 @@ def assess_project_artifact(
             directory = _git_directory(marker, inspection)
             if _tracked_content(path, parent, directory, inspection):
                 return ArtifactAssessment("产物内含 Git 索引跟踪内容，不能按可重建目录清理")
-        return ArtifactAssessment(review_reason=_review_reason(path, inspection, bytecode_only=bytecode_only))
+        reason = _review_reason(path, inspection, bytecode_only=bytecode_only, markers=markers)
+        return ArtifactAssessment(review_reason=reason, markers=tuple(markers))
     except (OSError, ValueError) as exc:
         return ArtifactAssessment(f"无法完成项目产物内容检查：{exc}", complete=False)

@@ -56,6 +56,7 @@ from .models import Item, ScanResult, normalize_path
 from .navigator import run_space_browser
 from .predicates import ProtectionGate
 from .progress import TerminalProgressRenderer
+from .project_activity import ACTIVITY_MODES, RECOVERY_NOTE, project_plan
 from .redaction import redact_json_payload
 from .runtime.inspect_service import inspect_target, validated_home
 from .runtime.run_store import RunStore, finding_to_dict, default_run_store_dir
@@ -266,6 +267,14 @@ def _nonnegative_int(value: str) -> int:
     if parsed < 0:
         raise argparse.ArgumentTypeError("必须是大于或等于 0 的整数")
     return parsed
+
+
+def _add_activity_guard(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--activity-guard", choices=tuple(ACTIVITY_MODES),
+        help="项目保护（默认不读取活动索引）：近 30 天的 Codex 记录或 Claude 会话登记命中时保留；"
+             "未命中不认定闲置，须逐项确认。both 同时检查两者。",
+    )
 
 
 def _add_rule_options(parser: argparse.ArgumentParser) -> None:
@@ -702,6 +711,7 @@ def _item_payload(item) -> dict[str, object]:
             str(item.project_root) if item.project_root is not None else None
         ),
         "artifact_name": item.artifact_name or None,
+        **({"project_review": project_plan(item)} if item.domain == "project" else {}),
         "latest_mtime": item.latest_mtime,
         "age_days": item.age_days,
         "preselected": item.preselected,
@@ -1130,10 +1140,14 @@ def _print_report(
                              key=lambda kv: -sum(i.size for i in kv[1])):
         for i in sorted(items, key=lambda x: -x.size):
             _print_text_item(cat, i, selected=i.preselected is True)
+            if i.domain == "project" and i.note:
+                print(f"      {safe_text(i.note)}")
             if evidence is not None:
                 _print_text_evidence(i, evidence)
     print("─" * 78)
     _print_text_totals(result, selection_label="默认预选")
+    if any(i.domain == "project" for i in result.items):
+        print(RECOVERY_NOTE)
     _print_issues(result)
 
 
@@ -1212,7 +1226,7 @@ def _print_purge_report(
     print("\n" + "─" * 88)
     _print_text_totals(result)
     if cleanup is None:
-        _print_release_estimate(result)
+        print(RECOVERY_NOTE)
         print("当前是只读预览，执行前请核对选择并指定 --yes。" if result.complete else _incomplete_notice(result))
     else:
         _print_cleanup_summary(cleanup)
@@ -1877,6 +1891,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
     )
     sp.add_argument("--domain", action="append", choices=ALL_DOMAINS,
                     help=f"扫描域，可多次指定；默认全部：{', '.join(ALL_DOMAINS)}")
+    _add_activity_guard(sp)
     sp.add_argument(
         "--project-root",
         action="append",
@@ -2011,6 +2026,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
         help="待扫描目录；默认扫描 ~/Projects、~/Code、~/dev、~/GitHub、~/Workspace",
     )
     _add_cleanup_execution_options(purge)
+    _add_activity_guard(purge)
     purge.add_argument(
         "--max-depth",
         type=_nonnegative_int,
@@ -2239,6 +2255,8 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
                          exit_code=exc.exit_code)
     if args.cmd == "scan":
         domains = list(dict.fromkeys(args.domain or ALL_DOMAINS))
+        if args.activity_guard and "project" not in domains:
+            return _fail(args, "scan", "invalid_option_combination", "--activity-guard 需要 project 域")
         if (
             args.project_root
             and args.domain is not None
@@ -2309,6 +2327,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
                             ctl,
                             ignore,
                             include_unmarked_roots=bool(args.project_root),
+                            **({"activity_guard": args.activity_guard} if args.activity_guard else {}),
                             on_progress=renderer,
                         )
                     finally:
@@ -2737,6 +2756,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
                         ignore,
                         max_depth=args.max_depth,
                         include_unmarked_roots=include_unmarked_roots,
+                        **({"activity_guard": args.activity_guard} if args.activity_guard else {}),
                         on_progress=publish,
                     ),
                     title="Purge · 扫描",
@@ -2780,6 +2800,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
                     ignore,
                     max_depth=args.max_depth,
                     include_unmarked_roots=include_unmarked_roots,
+                    **({"activity_guard": args.activity_guard} if args.activity_guard else {}),
                     on_progress=renderer,
                 )
             except KeyboardInterrupt:
