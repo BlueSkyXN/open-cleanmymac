@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tomllib
@@ -51,6 +52,17 @@ class PackagingMetadataTests(unittest.TestCase):
         self.assertEqual(
             payload["tool"]["setuptools"]["packages"]["find"]["exclude"],
             ["tests*"],
+        )
+
+    def test_development_status_matches_package_version(self) -> None:
+        with (IMPLEMENTATION_ROOT / "pyproject.toml").open("rb") as stream:
+            classifiers = tomllib.load(stream)["project"]["classifiers"]
+        statuses = [value for value in classifiers if value.startswith("Development Status :: ")]
+        self.assertEqual(len(statuses), 1)
+        final_version = re.fullmatch(r"\d+\.\d+\.\d+", __version__) is not None
+        self.assertEqual(
+            statuses[0] == "Development Status :: 5 - Production/Stable",
+            final_version,
         )
 
     def test_sdist_manifest_keeps_self_validation_materials(self) -> None:

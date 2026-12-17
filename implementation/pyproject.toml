@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 dependencies = []
 keywords = ["macos", "cleanup", "disk-space", "cli", "clean-room"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
   "Operating System :: MacOS :: MacOS X",
   "Programming Language :: Python :: 3",

@@ -177,7 +177,7 @@ JSON 预览和临时 Trash 精确执行后保留未选数据；不将隔离测�
 
 ## Purge 与 Homebrew 保护
 
-- `0.25.0a1` 的 `--activity-guard` 为经典项目产物附加工作树活动保护，默认关闭，详见
+- `0.25.0` 的 `--activity-guard` 为经典项目产物附加工作树活动保护，默认关闭，详见
   [范围和上限](../implementation/README.md#项目活动保护)。[Codex 本地状态](https://github.com/openai/codex/tree/main/codex-rs/state)
   与 [Claude Code 登记示例](https://github.com/anthropics/claude-code/issues/87202) 只用于识别元数据格式，
   后者是公开问题记录，不是官方兼容承诺。`test_project_activity.py` 使用合成索引和临时 Git 工作树，

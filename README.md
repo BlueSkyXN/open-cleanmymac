@@ -5,7 +5,7 @@
 macOS 磁盘清理 CLI · 安装后的命令名为 **`openclean`**
 
 [![CI](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml)
-[![GitHub Alpha Releases](https://img.shields.io/badge/GitHub-Alpha_Releases-orange)](https://github.com/BlueSkyXN/open-cleanmymac/releases)
+[![GitHub Releases](https://img.shields.io/badge/GitHub-Releases-blue)](https://github.com/BlueSkyXN/open-cleanmymac/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![macOS](https://img.shields.io/badge/platform-macOS-111111?logo=apple&logoColor=white)](docs/PREVIEW.md)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -46,7 +46,7 @@ fail-closed，不会伪报成功。
 上图由当前 Clean TUI 的生产绘制函数生成，使用固定合成候选。更多画面见
 [docs/PREVIEW.md](docs/PREVIEW.md)。
 
-> 以 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases) 为准核对已发布的 Alpha 版本。当前源码版本为 `0.25.0a1`。
+> 当前源码版本为 `0.25.0`。下载稳定版请查看 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases)。
 > 升级前请查看[清理保护的变化](#清理保护)。
 > 完整范围与 JSON/Run 版本见 [Agent Runtime 当前状态](docs/AGENT_RUNTIME_STATUS.md)。
 
@@ -114,16 +114,16 @@ updater 根及同路径合并保留版本复核和 `critical` 确认；硬链接
 要求：macOS、Python 3.11+。CI 配置为 macOS 15 / 26 双版本，Python 保持 3.11；
 实际通过情况以对应提交的 GitHub Actions 为准，不代表其它系统或 Python 版本已验证。
 
-### 安装 GitHub 预发行包
+### 安装 GitHub 发行包
 
-在 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases) 确认版本后，
-使用 GitHub CLI 下载发行包和校验文件。以下命令以已发布的 `0.24.0a5` 为例。
+在 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases) 确认版本，
+然后在空目录使用 GitHub CLI 下载发行包和校验文件。以下命令以 `0.25.0` 为例。
 
 ```bash
-gh release download v0.24.0a5 --repo BlueSkyXN/open-cleanmymac --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
+gh release download v0.25.0 --repo BlueSkyXN/open-cleanmymac --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-deps ./open_cleanmymac-0.24.0a5-py3-none-any.whl
+.venv/bin/python -m pip install --no-deps ./open_cleanmymac-0.25.0-py3-none-any.whl
 .venv/bin/openclean --version
 .venv/bin/openclean strategy list --json
 ```
@@ -196,7 +196,7 @@ Optimize 显示两项维护任务的可用性。非 TTY 无参数启动输出帮
 
 ### 清理保护
 
-以下变化适用于 `0.25.0a1`，不包含在 `0.24.0a5` 发行包中。
+以下是 `0.25.0` 相对 `0.24.0a5` 的清理保护变化。
 
 - **别把很久没更新的依赖当成闲置项目。** 项目本周仍在开发，`node_modules` 却可能一个月没变。
   只读预览 `openclean purge ~/Projects --activity-guard codex --json` 可额外保护有近期活动的
