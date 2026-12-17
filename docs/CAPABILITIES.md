@@ -177,6 +177,11 @@ JSON 预览和临时 Trash 精确执行后保留未选数据；不将隔离测�
 
 ## Purge 与 Homebrew 保护
 
+- `0.25.0a1` 的 `--activity-guard` 为经典项目产物附加工作树活动保护，默认关闭，详见
+  [范围和上限](../implementation/README.md#项目活动保护)。[Codex 本地状态](https://github.com/openai/codex/tree/main/codex-rs/state)
+  与 [Claude Code 登记示例](https://github.com/anthropics/claude-code/issues/87202) 只用于识别元数据格式，
+  后者是公开问题记录，不是官方兼容承诺。`test_project_activity.py` 使用合成索引和临时 Git 工作树，
+  不能代替用户设备上实际客户端版本、APFS 和同卷 Trash 的验证。
 - Purge 的产物名称不再单独授予资格：内部 `.git`、部署密钥文件名、Git 索引跟踪内容均阻断；
   失败/超时/预算不足不视为阴性。检查允许边界内全部祖先仓库，字面 pathspec 尊重文件系统大小写
   能力；未知能力阻断。扫描根不得落入依赖或产物树，大小写别名不能绕过，扫描和执行前均复核。
