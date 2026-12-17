@@ -29,6 +29,12 @@ openclean large ~/Downloads --min-size 100MiB --top 50 --json
 `--domain project`，并指向现有的非 symlink 目录。上面的 `clean`、`purge` 和 `analyze`
 均为只读预览。
 
+用户允许参考本地活动时，才在 `purge` 或项目扫描上加 `--activity-guard codex|claude|both`。
+先确认选用哪类[元数据](../implementation/README.md#项目活动保护)。查看 `project_review`：
+`protected` 和 `unavailable` 保留，`unknown` 不等于“长期没用”。后续预览和执行都要重复相同
+参数，不能在来源异常时移除选项重试。区分目录占用、同卷移动即时释放 0 B 与清空后的未知增量；
+原件恢复依赖未清空的废纸篓和实际回执，不要自动执行项目中的安装命令。
+
 `large` 是独立的大文件发现入口，不属于五域垃圾分类。读取 `size_basis=logical`、
 `logical_bytes` 与 `allocated_bytes`，区分 `truncated`（显示数量限制）与 `complete=false`
 （扫描预算/错误/取消）。合计覆盖全部已匹配文件；`skipped` 说明未计量的类型。全部结果

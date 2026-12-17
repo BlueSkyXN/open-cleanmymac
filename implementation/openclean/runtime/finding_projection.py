@@ -17,7 +17,7 @@ from ..core.models import (
 from ..models import FileIdentity, Item
 from ..core.serialization import decode_dataclass
 
-_SNAPSHOT_FIELDS = tuple(f.name for f in fields(Item) if f.name != "_review_stamp")
+_SNAPSHOT_FIELDS = tuple(f.name for f in fields(Item) if f.name not in {"_review_stamp", "_project_activity"})
 
 
 def _encode(value: Any) -> Any:
@@ -37,6 +37,8 @@ def _encode(value: Any) -> Any:
 
 def item_to_payload(item: Item) -> dict[str, Any]:
     """只编码可持久化的 Item 证据，保留既有 Run 格式。"""
+    if item._project_activity is not None:
+        raise ValueError("工作树活动保护仅限本次经典扫描，不可去掉保护后另存为 Run")
     return {name: _encode(getattr(item, name)) for name in _SNAPSHOT_FIELDS}
 
 

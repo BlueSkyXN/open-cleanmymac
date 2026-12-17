@@ -164,6 +164,37 @@ Zig 仅识别相邻普通 `build.zig` 对应的 `.zig-cache`、`zig-out`，执�
 不查询或假设 HOME 下的 Claude worktree。自定义 worktree 位置通过自定义目录入口选择，缺失不创建。
 显式 `purge [path]` 与默认五个根保持不变。
 
+### 项目活动保护
+
+经典 `purge` 和包含 `project` 域的 `scan` 可显式指定 `--activity-guard codex|claude|both`。
+默认关闭，不为活动判定读取索引。主菜单的工作树快捷入口只选择目录，不隐式开启此选项。
+活动是额外的保护证据，不是删除资格；原有 Git、忽略规则、内容、占位、进程、同卷等约束继续生效。
+
+| 来源 | 只读边界 | 命中条件 |
+|---|---|---|
+| `codex` | `~/.codex/state_5.sqlite` 的 `threads` 普通表，仅读 `cwd` 与现有的 `updated_at`（秒）、`updated_at_ms`、`recency_at_ms`（毫秒） | 最新有效时间在近 30 天内，含边界；不以会话创建日或标题判断 |
+| `claude` | `~/.claude/sessions/<数字>.json` 只解析小型会话登记文件，匹配字段仅为 `cwd` | 有匹配登记即保护，可能有过期登记，不代表进程仍在运行，也不是 30 天历史 |
+| `both` | 同时检查以上两处 | 任一命中即保护；任一不可核实也不允许移动 |
+
+以最近的 `.git` 目录或文件所处目录为工作树根，非 Git 项目用项目根。仅核实该根及其子目录的
+活动记录，按设备、inode 和属主复核，嵌套仓库与 linked worktree 分开。不会按同名文件夹、
+同一远程仓库或路径前缀关联，不访问其它项目的离线卷。路径被搬迁或替换后，不能据旧记录证明闲置。
+
+不读取终端历史、会话正文或凭据，不写回索引，不上传或另存活动记录。Codex 最多检查 50,000 行、
+8 MiB 目录名，使用只读 immutable 连接，要求支持 `PRAGMA table_list`。为避免遗漏最近更新，
+发现非空 WAL/回滚日志就停止，不执行 checkpoint。Claude 登记目录至多检查 128 个条目，
+每个登记文件至多 64 KiB。来源格式属于版本相关的本地实现，不是客户端提供的稳定 API。
+索引缺失、格式不支持、自定义配置根、路径或身份不可靠、超限时，报告
+`project_activity_unavailable`、`complete=false`，保留相关产物。不要为通过检查而删除日志或登记。
+
+启用后项目产物一律不预选、不批选（含 `--all`、`--force`）。没有匹配证据不代表闲置；
+原本可执行的目标至少需要 `--select` 精确选择及 `--include-confirm` 确认，写入仍需 `--yes`。
+TUI 允许手动逐项勾选。下一次命令需要显式保留同一选项；保护不会写入配置、
+`--select-file` 或 Run。扫描时说明已核对的工具标记，如 `package.json`。执行前按批次和移动前复查
+活动、工作树身份及工具标记；标记变化须重新审阅。复查与文件系统移动不是原子事务。
+
+### Homebrew 与其它缓存保护
+
 Homebrew 保护覆盖默认及可信 `HOMEBREW_CACHE` 根、子项和父项，识别 brew/brew.rb/brew.sh 执行程序以及
 shell/Ruby 的脚本位置，覆盖 `/bin/bash -p …/Homebrew/brew.sh` 自动更新期间普通 API 缓存的写入，
 不依赖在途后缀才能识别活动。有限解析 env 和 shell `-c` 的启动命令；不把任意参数中的 brew、查看文档、
@@ -420,6 +451,16 @@ Analyze 的公共参数、JSON schema v2、`--top` 显示截断和 critical 执�
 - `unsupported_bytes`：既不可执行又非特权候选的占用。
 
 `actionable_bytes` 和经典扫描的 `reclaimable_bytes` 都计量可操作候选的占用。
+项目项的 `project_review` 是附加审阅信息，使用 `activity_guard`、`activity`
+（`not_checked` 未启用、`protected` 命中、`unavailable` 无法核实、`unknown` 未命中），
+`matched_sources` 和 `unavailable_sources` 仅列来源名。`unavailable_reasons` 按来源给出固定原因码，
+如 `pending_journal`（索引有未合并日志），不含路径或会话内容。命中和异常可并存，优先显示命中。
+`decision` 区分 `blocked`、`individual_review`、`eligible`，不是执行授权或回执。
+`action_if_authorized` 表示获准后的动作；同卷移动时 `estimated_immediate_release_bytes=0`，
+`estimated_after_empty_bytes=null`，硬链接、快照和共享数据块都可能影响最终增量。
+`original_recovery` 区分原地保留与清空前从废纸篓取回；`rebuild_guidance` 说明重新生成的条件，
+并不执行依赖安装，也不保证重建出原件。
+
 Clean/Purge 的 `estimated_immediate_release_bytes` 仅针对当前选择。全为同卷移动或空选择时为 0，
 选择含清空废纸篓或 Docker prune 时为 null。Analyze 在 `selection` 中返回该字段。
 经典执行回执的 `cleanup.volume_space_changes` 按 device_id 提供 `free_before_bytes`、

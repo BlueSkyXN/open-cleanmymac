@@ -685,6 +685,13 @@ def _audit_item(
             item.requires_explicit_selection and item.safety in {"confirm", "critical"}
         ):
             raise CleanupSafetyError(f"{artifact.review_reason}，请重新扫描并逐项确认")
+        reviewed = item._project_activity
+        if reviewed is not None:
+            current_activity = guards.project_activity(reviewed.mode, item.project_root)
+            # 活动保护本身要求逐项选择，不能因此接受新出现的标记缺失或状态变化。
+            current_activity = replace(current_activity, markers=artifact.markers, review_reason=artifact.review_reason)
+            if current_activity.status != "unknown" or current_activity != reviewed:
+                raise CleanupSafetyError("工作树出现活动、索引不可读、工具标记或身份已变化；请重新审阅")
     assessment = guards.assess(
         path,
         process_markers=item.running_process_markers,
