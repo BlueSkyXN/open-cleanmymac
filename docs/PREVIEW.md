@@ -32,7 +32,7 @@ PYTHONPATH=. python3 scripts/preview_all.py --json
 ## 隔离保证
 
 Purge 候选沿用 note 显示具体清理后果和产物年龄，文本预览、I 详情与 JSON 使用同一份说明。
-`0.25.0a1` 中，`openclean purge ~/Projects --activity-guard codex --no-interactive` 会额外核对
+`0.25.0` 中，`openclean purge ~/Projects --activity-guard codex --no-interactive` 会额外核对
 本地 Codex 工作树活动。即使某项依赖已 30 天未更新，工作树近期活动命中时仍标为不可执行。
 若索引正常但未命中，显示“未发现匹配记录，不代表闲置，需逐项确认”。仅预览不会移动产物。
 新增内容保护会取消含仓库/跟踪内容/部署密钥的候选执行资格；`test_project_content_guards.py` 使用
@@ -87,7 +87,7 @@ AI 浏览器补齐测试在临时 profile 中验证八个新增精确路径及�
 ```text
 open-cleanmymac · 隔离功能预览
 所有写操作均限制在 TemporaryDirectory；不会修改真实 HOME。
-PASS  version                            exit=0   openclean 0.25.0a1
+PASS  version                            exit=0   openclean 0.25.0
 PASS  scan-all-domains                   exit=0   隔离扫描得到 8 个候选，覆盖五域
 PASS  clean-junk-preview                 exit=0   junk 只读预览 2 个候选
 PASS  clean-dev-preview                  exit=0   dev 只读预览 2 个候选
