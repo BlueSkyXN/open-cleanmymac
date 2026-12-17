@@ -7,7 +7,7 @@
 `openclean` 会枚举、移动，并在特定命令下永久删除文件。安全缺陷可能导致数据丢失。
 请不要在公开 issue 中提交可利用细节、真实目录树、规则文件、用户名、token 或其他隐私数据。
 
-当前源码为 `0.25.0a1` 候选（未发布），许可证为 [GPL-3.0](LICENSE)。GitHub Releases 是唯一发行渠道，
+当前源码版本为 `0.25.0a1`，许可证为 [GPL-3.0](LICENSE)。GitHub Releases 是唯一发行渠道，
 具体发布状态以发行页为准；项目不通过 PyPI、Homebrew 或其他包管理器分发。
 发行包应对应不可变 tag、通过检查的 commit 和随包 SHA-256，不以同版本号的本地修改包代替官方附件。
 
@@ -28,8 +28,8 @@ report 中提供：受影响版本和 macOS 版本、最小复现步骤、预期
 
 | 版本 | 状态 |
 |---|---|
-| `0.25.0a1` | 未发布的源码候选，已知限制见能力地图 |
-| `0.24.0a5` | 当前已发布的 Alpha 预发行版 |
+| `0.25.0a1` | Alpha，已知限制见能力地图 |
+| `0.24.0a5` | 此前的 Alpha，缺少 0.25.0a1 的附加项目活动保护 |
 | `0.24.0a2`–`0.24.0a4` | 历史 Alpha，逐版变化见 CHANGELOG |
 | `0.24.0a1` | 有嵌套清理计划脱敏遗漏；请升级，旧附件不回写 |
 | `0.23.x` 及更早 | 历史基线；请先复现于当前版本 |
@@ -45,7 +45,7 @@ Docker context 元数据、未签名规则和未实现的特权路径。
 |---|---|
 | 误删用户数据 | 扫描/预览只读；写操作必须 `--yes`；`confirm`/`critical` 需额外授权 |
 | 扩大选择范围 | `--select` 从空集开始；不可执行项不能被参数解锁 |
-| 项目活动误判 | 源码候选的活动保护默认关闭；显式启用后只保守限制，不把无记录当作闲置。索引异常时阻断，执行前复核，不保留会话记录。见[来源与限制](implementation/README.md#项目活动保护) |
+| 项目活动误判 | 活动保护默认关闭；显式启用后只保守限制，不把无记录当作闲置。索引异常时阻断，执行前复核，不保留会话记录。见[来源与限制](implementation/README.md#项目活动保护) |
 | Finding 驱动选择（Agent Runtime） | `clean --run --finding` 只接受 `inspect` 固化在 Run Store 的 `finding_id`，不接受任意路径；`confirm`/`critical` 需对应 `--include-*` |
 | Run / Finding 重放 | Run Store 本机私有（`0700`/`0600`）、默认 24h TTL、过期拒绝且不自动重扫；`--redact-paths` 同时脱敏 `run_id`/`finding_id`，输出 `selection_replayable=false` |
 | 策略降级执行 | 仅 `trusted` 策略可执行；执行前复核 pack hash、目标 identity、protect/ignore 与实时 guard，任一不成立整批 fail-closed |

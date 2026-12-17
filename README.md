@@ -5,7 +5,7 @@
 macOS 磁盘清理 CLI · 安装后的命令名为 **`openclean`**
 
 [![CI](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueSkyXN/open-cleanmymac/actions/workflows/ci.yml)
-[![Release 0.24.0a5 Alpha](https://img.shields.io/badge/release-0.24.0a5_Alpha-orange)](CHANGELOG.md)
+[![GitHub Alpha Releases](https://img.shields.io/badge/GitHub-Alpha_Releases-orange)](https://github.com/BlueSkyXN/open-cleanmymac/releases)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![macOS](https://img.shields.io/badge/platform-macOS-111111?logo=apple&logoColor=white)](docs/PREVIEW.md)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -46,7 +46,7 @@ fail-closed，不会伪报成功。
 上图由当前 Clean TUI 的生产绘制函数生成，使用固定合成候选。更多画面见
 [docs/PREVIEW.md](docs/PREVIEW.md)。
 
-> 当前已发布的 Alpha 预发行版为 `0.24.0a5`。本分支源码为 `0.25.0a1` 候选，尚未发布。
+> 以 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases) 为准核对已发布的 Alpha 版本。当前源码版本为 `0.25.0a1`。
 > 升级前请查看[清理保护的变化](#清理保护)。
 > 完整范围与 JSON/Run 版本见 [Agent Runtime 当前状态](docs/AGENT_RUNTIME_STATUS.md)。
 
@@ -196,7 +196,7 @@ Optimize 显示两项维护任务的可用性。非 TTY 无参数启动输出帮
 
 ### 清理保护
 
-以下变化适用于 `0.25.0a1` 源码候选，不包含在 `0.24.0a5` 发行包中。
+以下变化适用于 `0.25.0a1`，不包含在 `0.24.0a5` 发行包中。
 
 - **别把很久没更新的依赖当成闲置项目。** 项目本周仍在开发，`node_modules` 却可能一个月没变。
   只读预览 `openclean purge ~/Projects --activity-guard codex --json` 可额外保护有近期活动的
