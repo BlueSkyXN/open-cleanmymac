@@ -463,11 +463,17 @@ Analyze 的既有参数、JSON schema v2、`--top` 显示截断和 critical 执�
 
 四种操作互斥，均拒绝 `--select`。仅保存需要并接受 `--yes`。保存、列表和历史对比输出一次性文本或 JSON。实时比较也支持 `--interactive`、`--line-interactive` 和 `--no-interactive`。只有实时计量和保存才接受扫描规则。相同目录按规范化绝对路径匹配，比较时再核对所在卷、目录身份、创建时间和实际忽略/保护规则。卷重新挂载或目录替换后可能需要建立新基线。
 
-目录在绝对 `$XDG_STATE_HOME/openclean/analyze` 下，未设置或使用相对值时在 `~/.local/state/openclean/analyze` 下。目录模式为 `0700`，每个分析根使用独立 `0600` JSON 文件。历史保留最多 8 份，单份上限 8 MiB、每个分析根合计 16 MiB，超出份数或合计上限时从最早一份开始淘汰。只读查询不会推进基线。扫描取消、不完整、枚举超过 20,000 项、存储不安全或已有历史损坏时不替换记录。若历史目录位于计量范围内，会将其排除，受影响的上级项目按部分计量处理。
+目录在绝对 `$XDG_STATE_HOME/openclean/analyze` 下，未设置或使用相对值时在 `~/.local/state/openclean/analyze` 下。目录模式为 `0700`，每个分析根使用独立 `0600` JSON 文件。历史保留最多 8 份，单份上限 8 MiB、每个分析根合计 16 MiB，超出份数或合计上限时从最早一份开始淘汰。只读查询不会推进基线。扫描取消、不完整、枚举超过 20,000 项、存储不安全或已有历史损坏时不替换记录。
+
+快照时间取自开始枚举目录的时刻。并发保存时，如果已有快照的计量时间不早于本次，拒绝本次写入，保留较新的基线。扫描时按目录身份排除历史目录的大小写别名，受影响的上级项目按部分计量处理。区分大小写的卷上，名称近似的独立目录仍参与计量。
 
 记录包含一级名称、计量时间、已分配字节、卷可用空间、计量覆盖状态、文件身份和硬链接归属。根路径、规则和跳过的名称使用摘要匹配。记录不含文件正文、进程、清理选择或执行权限。权限和校验用于保护本机记录及发现损坏，不提供加密。`--redact-paths` 仅脱敏 JSON 输出，不改变本机记录。
 
-新选项的 JSON 仍用 schema v2。`mode` 分别为 `snapshot-save`、`snapshot-compare`、`snapshot-list`、`snapshot-diff`。列表返回 `snapshots`；其余报告使用 `saved`、`baseline`、`snapshot` 和 `changes`。首次保存时 `changes=null`，无法比较时 `available=false` 并说明原因。可比较时提供 `growth_bytes`、`decrease_bytes`、`net_bytes`、`volume_free_delta_bytes` 和逐项 `rows`，未能比较的行有 `reason` 且 `delta_bytes=null`。读取失败或比较不可用返回 1，参数冲突返回 2。保存成功时以 `saved=true` 为准，即使与前次不可比较也返回 0。
+新选项的 JSON 仍用 schema v2。`mode` 分别为 `snapshot-save`、`snapshot-compare`、`snapshot-list`、`snapshot-diff`。列表返回 `snapshots`；其余报告使用 `saved`、`baseline`、`snapshot` 和 `changes`。首次保存时 `changes=null`，无法比较时 `available=false` 并说明原因。可比较时提供 `growth_bytes`、`decrease_bytes`、`net_bytes`、`volume_free_delta_bytes` 和逐项 `rows`，未能比较的行有 `reason` 且 `delta_bytes=null`。读取失败或比较不可用返回 1，参数冲突返回 2。保存完成时 `saved=true`、`complete=true`，即使与前次不可比较也返回 0。
+
+替换历史文件前中断返回 130，原有记录不变。替换已生效但目录同步中断或失败时，报告 `executed=true`、`saved=true`、`complete=false` 和本次快照编号。此时新记录已可见，持久化尚未确认。中断返回 130（`snapshot_sync_interrupted`），同步失败返回 1（`snapshot_sync_failed`）。请先用 `--list-snapshots` 核对编号，避免重复保存。
+
+如果保存和目录同步均已完成，生成差异或回执时中断，返回 130（`snapshot_report_interrupted`）。此时 `saved=true`、`executed=true`，`complete=false` 表示报告未完成。简化回执保留本次 `snapshot.snapshot_id` 和已有基线的编号，可用这两个编号执行 `--diff`，无需重复保存。
 
 ## JSON schema v2
 

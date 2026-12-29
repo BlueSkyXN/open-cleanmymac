@@ -230,7 +230,7 @@ openclean analyze . --list-snapshots        # 查看快照编号、时间和已�
 openclean analyze . --diff BEFORE AFTER     # 将 BEFORE、AFTER 换成两个快照编号，离线比较
 ```
 
-快照只保存在本机，包含本层项目名称和计量元数据。每个目录最多保留最近 8 份、合计 16 MiB。扫描不完整时保留已有记录。快照功能与清理选择互斥，详见[存储和比较边界](implementation/README.md#跨会话空间快照)。
+快照只保存在本机，包含本层项目名称和计量元数据。每个目录最多保留最近 8 份、合计 16 MiB。扫描不完整时保留已有记录。遇到中断可用 `--list-snapshots` 核对编号；若提示已保存、报告中断，可用 `--diff` 补看差异，无需重复保存。快照功能与清理选择互斥，详见[存储和比较边界](implementation/README.md#跨会话空间快照)。
 
 Purge 报告搜索深度和受限目录数。达到上限时保留已发现项，返回不完整状态和退出码 1，
 可用 `purge PATH --max-depth N` 增加深度。Analyze 的文本报告会另列前 N 项之外的已选路径。

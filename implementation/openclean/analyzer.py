@@ -62,6 +62,8 @@ class SpaceAnalysis:
     link_groups: dict[tuple[int, int], set[Path]] = field(default_factory=dict, repr=False)
     untracked_links: set[Path] = field(default_factory=set, repr=False)
     comparison_limit: bool = False
+    # 在枚举开始前固定本轮时间，转换计量结果或等待保存锁不应让旧读数变新。
+    observed_ns: int = field(default_factory=lambda: time.time_ns(), repr=False, compare=False)
 
     @classmethod
     def failed_refresh(cls, path: Path, error: AnalyzeError) -> SpaceAnalysis:

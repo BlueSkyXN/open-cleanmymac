@@ -8,7 +8,6 @@ import os
 import re
 import secrets
 import stat
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +15,7 @@ from pathlib import Path
 
 from .analyzer import MAX_COMPARISON_ENTRIES, SpaceAnalysis, directory_identity
 from .core.serialization import decode_dataclass, reject_json_constant, strict_json_pairs
+from .engine import IgnoreRules
 from .filesystem import filesystem_id_retry
 from .knowledge_base import KnowledgeBase
 from .macos import scan_symlink_anchor, symlink_component
@@ -30,6 +30,16 @@ FORMAT_VERSION = 1
 
 class SnapshotError(ValueError):
     """用户可修正的历史存取或比较问题。"""
+
+
+class SnapshotSyncError(SnapshotError):
+    """替换已生效，目录同步未确认。"""
+
+    def __init__(self, snapshot: Snapshot, *, interrupted: bool):
+        self.snapshot = snapshot
+        self.interrupted = interrupted
+        reason = "中断" if interrupted else "失败"
+        super().__init__(f"快照 {snapshot.snapshot_id} 已写入，但目录同步{reason}。请先用 --list-snapshots 核对。")
 
 
 def _encode(value) -> bytes:
@@ -90,7 +100,7 @@ class Snapshot:
         if not stat.S_ISDIR(info.st_mode) or directory_identity(info) != reading.root_identity:
             raise Incomparable("扫描期间目录身份变化，请重新扫描。")
         birth = int(getattr(info, "st_birthtime", 0) * 1e9)
-        return cls(secrets.token_hex(6), time.time_ns(), scope, fsid, birth, reading)
+        return cls(secrets.token_hex(6), analysis.observed_ns, scope, fsid, birth, reading)
 
     def compare(self, root: Path, later: Snapshot) -> SpaceChanges:
         if self.scope != later.scope:
@@ -191,6 +201,20 @@ def _locked_directory(directory: Path, *, create: bool):
             os.close(fd)
 
 
+class SnapshotProtection(IgnoreRules):
+    """保留原有规则摘要，另用实际目录身份排除存储路径的大小写别名。"""
+
+    def __init__(self, patterns: list[str], knowledge: KnowledgeBase, directory: Path):
+        super().__init__(patterns, knowledge_base=knowledge)
+        with _locked_directory(directory, create=False) as fd:
+            self._history = os.fstat(fd) if fd is not None else None
+
+    def predicates_ignore(self, item: FileFacts) -> bool:
+        if self._history is not None and item.stat is not None and os.path.samestat(self._history, item.stat):
+            return True
+        return super().predicates_ignore(item)
+
+
 def _replace(fd: int, name: str, raw: bytes) -> None:
     temporary = f".{secrets.token_hex(16)}.tmp"
     handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -202,10 +226,6 @@ def _replace(fd: int, name: str, raw: bytes) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
-        try:
-            os.fsync(fd)
-        except OSError as exc:
-            raise SnapshotError("快照文件已替换，但目录同步失败。请先用 --list-snapshots 核对。") from exc
     finally:
         try:
             os.unlink(temporary, dir_fd=fd)
@@ -306,7 +326,18 @@ class SnapshotStore:
                 data = {"version": FORMAT_VERSION, "root": self.key, "records": records}
                 raw = _encode({**data, "checksum": hashlib.sha256(_encode(data)).hexdigest()})
                 if len(raw) <= MAX_HISTORY_BYTES:
-                    _replace(fd, self.filename, raw)
+                    replaced = False
+                    try:
+                        _replace(fd, self.filename, raw)
+                        replaced = True
+                        os.fsync(fd)
+                    except (KeyboardInterrupt, OSError) as exc:
+                        if not replaced:
+                            # 信号可能在替换已生效、调用尚未返回时到达，仍在锁内核对本次编号。
+                            visible = self._read(fd)
+                            if not visible or visible[-1].snapshot_id != current.snapshot_id:
+                                raise
+                        raise SnapshotSyncError(current, interrupted=isinstance(exc, KeyboardInterrupt)) from exc
                     return previous, current
                 records.pop(0)
             raise SnapshotError("历史容量不足，未保存快照。")

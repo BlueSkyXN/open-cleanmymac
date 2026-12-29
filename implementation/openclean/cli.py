@@ -64,7 +64,9 @@ from .scan_tui import ScanScreenFailure, start_scan_screen
 from .scanpoints import DOMAINS
 from .selection_file import SelectionFileError, load_selection_file
 from .space_changes import SpaceChanges, partial_paths, percent_label, size_label
-from .space_snapshots import Baseline, Snapshot, SnapshotError, SnapshotStore, snapshot_rules
+from .space_snapshots import (
+    Baseline, Snapshot, SnapshotError, SnapshotProtection, SnapshotStore, SnapshotSyncError, snapshot_rules,
+)
 from .space_tui import SpaceReviewResult, SpaceTUIUnavailable, review_space
 from .terminal_ui import pad_cells, safe_text, safety_label
 from .strategies.registry import StrategyRegistry, pack_hash
@@ -1372,21 +1374,31 @@ def _snapshot_label(snapshot: Snapshot) -> str:
 def _snapshot_report(
     args, store: SnapshotStore, mode: str, *, before: Snapshot | None = None,
     after: Snapshot | None = None, changes: SpaceChanges | None = None,
-    analysis: SpaceAnalysis | None = None,
+    analysis: SpaceAnalysis | None = None, sync_error: SnapshotSyncError | None = None,
 ) -> int:
     saved = mode == "snapshot-save" and after is not None
-    complete = (analysis is None or analysis.complete) and (
+    complete = sync_error is None and (analysis is None or analysis.complete) and (
         saved or (changes is not None and not changes.unavailable)
     )
+    exit_code = 0 if complete else 1
+    if sync_error and sync_error.interrupted:
+        exit_code = 130
     if args.json:
-        _print_json({
+        payload = {
             "command": "analyze", "mode": mode, "root": str(store.root),
             "complete": complete, "saved": saved, "reclaimable_bytes": 0,
             "baseline": before.summary() if before else None,
             "snapshot": after.summary() if after else None,
             "changes": changes.to_dict() if changes else None,
             "issues": [_issue_payload(issue) for issue in analysis.issues] if analysis else [],
-        }, redact_paths=args.redact_paths, path_seeds=args._raw_argv)
+        }
+        if sync_error:
+            code = "snapshot_sync_interrupted" if sync_error.interrupted else "snapshot_sync_failed"
+            payload.update(status="error", executed=True, exit_code=exit_code,
+                           error={"code": code, "message": str(sync_error)})
+        _print_json(payload, redact_paths=args.redact_paths, path_seeds=args._raw_argv)
+    elif sync_error:
+        print(str(sync_error), file=sys.stderr)
     else:
         print(f"空间快照 · {safe_text(store.root)}")
         if after:
@@ -1398,7 +1410,7 @@ def _snapshot_report(
             print("已建立新的比较基线。下次可用 --compare latest 查看变化。")
         if analysis:
             _print_issues(analysis)
-    return 0 if complete else 1
+    return exit_code
 
 
 def _snapshot_command(args, mode: str) -> int:
@@ -1438,7 +1450,7 @@ def _snapshot_command(args, mode: str) -> int:
         return 0
 
     knowledge, scope = snapshot_rules(KnowledgeBase.load_configured(args.rules), args.ignore, store)
-    protection = IgnoreRules(args.ignore, knowledge_base=knowledge)
+    protection = SnapshotProtection(args.ignore, knowledge, store.directory)
     baseline = None
     if args.compare is not None:
         snapshot = store.resolve(store.load(), args.compare)
@@ -1467,10 +1479,29 @@ def _snapshot_command(args, mode: str) -> int:
     if not analysis.complete:
         return _snapshot_report(args, store, "snapshot-save", analysis=analysis,
                                 changes=SpaceChanges("扫描不完整，未保存快照。"))
-    previous, current = store.save(analysis, scope)
-    return _snapshot_report(args, store, "snapshot-save", before=previous, after=current,
-                            changes=previous.compare(store.root, current) if previous else None,
-                            analysis=analysis)
+    try:
+        previous, current = store.save(analysis, scope)
+    except SnapshotSyncError as exc:
+        return _snapshot_report(args, store, "snapshot-save", after=exc.snapshot, analysis=analysis, sync_error=exc)
+    try:
+        return _snapshot_report(args, store, "snapshot-save", before=previous, after=current,
+                                changes=previous.compare(store.root, current) if previous else None,
+                                analysis=analysis)
+    except KeyboardInterrupt:
+        # 保存和目录同步均已完成。只用本次返回的编号，不重算摘要，也不重读可能已变化的 latest。
+        message = f"快照 {current.snapshot_id} 已保存，生成报告时中断。可用 --list-snapshots 核对，无需重复保存。"
+        if args.json:
+            _print_json({
+                "command": "analyze", "mode": "snapshot-save", "root": str(store.root),
+                "status": "error", "exit_code": 130, "executed": True, "saved": True,
+                "complete": False, "reclaimable_bytes": 0,
+                "snapshot": {"snapshot_id": current.snapshot_id},
+                "baseline": {"snapshot_id": previous.snapshot_id} if previous else None,
+                "changes": None, "error": {"code": "snapshot_report_interrupted", "message": message},
+            }, redact_paths=args.redact_paths, path_seeds=args._raw_argv)
+        else:
+            print(message, file=sys.stderr)
+        return 130
 
 
 def _print_analyze_report(

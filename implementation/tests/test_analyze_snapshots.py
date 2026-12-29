@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from openclean import engine, space_snapshots as storage
 from openclean.analyzer import analyze_path
 from openclean.cli import main
 from openclean.knowledge_base import KnowledgeBase
+from openclean.models import FileFacts
 from openclean.space_snapshots import SnapshotError, SnapshotStore, snapshot_rules
 from test_space_tui import _FakeScreen
 
@@ -58,6 +60,16 @@ class SnapshotTests(unittest.TestCase):
     def save(self, *args, **options):
         return self.report("--save-snapshot", "--yes", *args, **options)
 
+    def invoke(self, *options):
+        work = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "openclean", "analyze", str(self.root), *options, "--json"],
+            cwd=work, env=dict(os.environ, PYTHONPATH=str(work)), capture_output=True,
+            text=True, timeout=15, check=True,
+        )
+        self.assertEqual(result.stderr, "")
+        return json.loads(result.stdout)
+
     def test_default_analyze_and_empty_history_never_create_state(self):
         normal = self.report()
         self.assertEqual(normal["mode"], "browse")
@@ -91,18 +103,7 @@ class SnapshotTests(unittest.TestCase):
 
     def test_real_processes_reopen_store_compare_beyond_top_and_do_not_advance_on_read(self):
         (self.root / "big").write_bytes(b"x" * 524288)
-
-        def invoke(*options):
-            work = Path(__file__).resolve().parents[1]
-            result = subprocess.run(
-                [sys.executable, "-B", "-m", "openclean", "analyze", str(self.root), *options, "--json"],
-                cwd=work, env=dict(os.environ, PYTHONPATH=str(work)), capture_output=True,
-                text=True, timeout=15, check=True,
-            )
-            self.assertEqual(result.stderr, "")
-            return json.loads(result.stdout)
-
-        initial = invoke("--save-snapshot", "--yes", "--top", "1")
+        initial = self.invoke("--save-snapshot", "--yes", "--top", "1")
         self.assertTrue(initial["saved"])
         self.assertIsNone(initial["changes"])
         self.assertEqual(initial["snapshot"]["entry_count"], 2)
@@ -110,17 +111,17 @@ class SnapshotTests(unittest.TestCase):
         self.target.write_bytes(b"b" * 65536)
         expected = self.target.stat().st_blocks * 512 - old_bytes
         before = self.file.stat().st_mtime_ns
-        live = invoke("--compare", "latest", "--top", "1")
+        live = self.invoke("--compare", "latest", "--top", "1")
         self.assertEqual(live["baseline"], initial["snapshot"])
         self.assertFalse(live["saved"])
         self.assertEqual(live["changes"]["net_bytes"], expected)
         self.assertEqual(live["changes"]["rows"][0]["path"], str(self.target))
         self.assertEqual(self.file.stat().st_mtime_ns, before)
-        second = invoke("--save-snapshot", "--yes")
+        second = self.invoke("--save-snapshot", "--yes")
         self.assertEqual(second["changes"]["net_bytes"], expected)
         self.assertEqual(second["baseline"], initial["snapshot"])
-        self.assertEqual(invoke("--compare", "latest")["changes"]["net_bytes"], 0)
-        self.assertEqual(invoke("--compare", initial["snapshot"]["snapshot_id"])["changes"]["net_bytes"], expected)
+        self.assertEqual(self.invoke("--compare", "latest")["changes"]["net_bytes"], 0)
+        self.assertEqual(self.invoke("--compare", initial["snapshot"]["snapshot_id"])["changes"]["net_bytes"], expected)
         self.assertFalse((self.home / ".Trash").exists())
 
     def test_offline_diff_and_list_survive_moved_root_without_rules_or_traversal(self):
@@ -251,6 +252,43 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(again["changes"]["skipped_count"], 1)
             self.assertEqual(again["changes"]["net_bytes"], 0)
             self.assertEqual(self.save()["changes"]["growth_bytes"], 0)
+
+    def test_storage_exclusion_follows_actual_directory_across_case_aliases(self):
+        root = self.home / "Project"
+        root.mkdir()
+        (root / "stable").write_bytes(b"stable")
+        xdg = self.home / "project/state"
+        # 不敏感卷上 XDG 与扫描根的大小写均不同；敏感卷上两者独立存在。
+        user_dir = root / "State"
+        user_dir.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(xdg)}):
+            first = self.save(root=root)
+            shared = root.samefile(xdg.parent)
+            live = self.report("--compare", "latest", root=root)
+            again = self.save(root=root)
+            for result in (live, again):
+                self.assertEqual(result["changes"]["net_bytes"], 0)
+                self.assertEqual(result["changes"]["skipped_count"], int(shared))
+            self.assertEqual(first["snapshot"]["allocated_bytes"], again["snapshot"]["allocated_bytes"])
+            if not shared:
+                unrelated = user_dir / "openclean/analyze"
+                unrelated.mkdir(parents=True)
+                (unrelated / "user").write_bytes(b"user-data")
+                self.assertGreater(self.report("--compare", "latest", root=root)["changes"]["net_bytes"], 0)
+
+    def test_similar_spelling_never_excludes_an_independent_directory(self):
+        other = self.home / "other"
+        other.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state")}):
+            self.save()
+            directory = SnapshotStore(self.root).directory
+            with mock.patch("openclean.cli.analyze_path", wraps=analyze_path) as scan:
+                self.report("--compare", "latest")
+        protection = scan.call_args.kwargs["protection"]
+        # 用同一拼写和两个真实目录的身份，覆盖不依赖宿主卷的反例。
+        alias = directory.with_name("ANALYZE")
+        self.assertFalse(protection.should_ignore(FileFacts(alias, other.lstat())))
+        self.assertTrue(protection.should_ignore(FileFacts(alias, directory.lstat())))
 
     def test_saved_cloud_placeholder_remains_unknown_but_empty_file_is_zero(self):
         empty = self.root / "empty"
@@ -392,6 +430,137 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), raw)
         self.assertEqual(list(self.store.directory.iterdir()), [self.file])
 
+    def test_interrupt_before_and_after_replace_reports_actual_commit(self):
+        self.save()
+        original = storage.os.fsync
+        for before in (True, False):
+            def interrupt(fd):
+                if stat.S_ISREG(os.fstat(fd).st_mode) == before:
+                    signal.raise_signal(signal.SIGINT)
+                return original(fd)
+
+            prior = self.store.load()
+            with self.subTest(before=before), mock.patch.object(storage.os, "fsync", side_effect=interrupt):
+                result = self.save("--redact-paths", status=130)
+                self.assertNotIn(str(self.home), json.dumps(result))
+                actual = self.store.load()
+                if before:
+                    self.assertEqual(actual, prior)
+                    self.assertEqual(result["error"]["code"], "cancelled")
+                    self.assertFalse(result["executed"])
+                else:
+                    self.assertEqual(actual[:-1], prior)
+                    self.assertTrue(result["executed"])
+                    self.assertTrue(result["saved"])
+                    self.assertFalse(result["complete"])
+                    self.assertEqual(result["snapshot"], actual[-1].summary())
+                    self.assertEqual(result["error"]["code"], "snapshot_sync_interrupted")
+                    self.assertIn("--list-snapshots", result["error"]["message"])
+
+    def test_interrupt_as_replace_returns_reports_visible_snapshot_in_text(self):
+        original = storage.os.replace
+
+        def replace_then_interrupt(*args, **kwargs):
+            original(*args, **kwargs)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(storage.os, "replace", side_effect=replace_then_interrupt):
+            status, output, error = self.cli("--save-snapshot", "--yes")
+        installed, = self.store.load()
+        self.assertEqual((status, output), (130, ""))
+        self.assertIn(installed.snapshot_id, error)
+        self.assertIn("--list-snapshots", error)
+        self.assertNotIn("已取消", error)
+
+    def test_directory_sync_error_is_not_a_failed_preparation(self):
+        original = storage.os.fsync
+
+        def fail_directory_sync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(5, "fixture")
+            return original(fd)
+
+        with mock.patch.object(storage.os, "fsync", side_effect=fail_directory_sync):
+            result = self.save(status=1)
+        self.assertTrue(result["executed"])
+        self.assertTrue(result["saved"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["error"]["code"], "snapshot_sync_failed")
+        self.assertEqual(result["snapshot"], self.store.load()[-1].summary())
+
+    def test_post_save_interrupt_reports_this_snapshot_even_after_another_writer(self):
+        first = self.save()["snapshot"]
+        visible = []
+
+        def interrupt_comparison(before, root, later):
+            saved = self.invoke("--list-snapshots")["snapshots"][0]
+            self.assertEqual(saved["snapshot_id"], later.snapshot_id)
+            visible.append(saved)
+            # 模拟报告完成前另一个进程又写入一条，不能拿 latest 代替本次编号。
+            visible.append(self.invoke("--save-snapshot", "--yes")["snapshot"])
+            signal.raise_signal(signal.SIGINT)
+
+        with mock.patch.object(storage.Snapshot, "compare", interrupt_comparison):
+            result = self.save("--redact-paths", status=130)
+        self.assertEqual(self.report("--list-snapshots")["snapshots"], [visible[1], visible[0], first])
+        self.assertEqual(result["snapshot"]["snapshot_id"], visible[0]["snapshot_id"])
+        self.assertEqual(result["baseline"]["snapshot_id"], first["snapshot_id"])
+        self.assertIsNone(result["changes"])
+        self.assertTrue(result["executed"])
+        self.assertTrue(result["saved"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["error"]["code"], "snapshot_report_interrupted")
+        self.assertEqual(result["exit_code"], 130)
+        self.assertNotIn(str(self.home), json.dumps(result))
+
+    def test_interrupted_receipt_does_not_retry_summary_or_save(self):
+        with mock.patch.object(storage.Snapshot, "summary", side_effect=KeyboardInterrupt):
+            result = self.save(status=130)
+        installed, = self.store.load()
+        self.assertEqual(result["snapshot"]["snapshot_id"], installed.snapshot_id)
+        self.assertIsNone(result["baseline"])
+        self.assertTrue(result["saved"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["error"]["code"], "snapshot_report_interrupted")
+
+        with mock.patch.object(storage.Snapshot, "compare", side_effect=KeyboardInterrupt):
+            status, output, error = self.cli("--save-snapshot", "--yes")
+            read_only = self.report("--compare", "latest", status=130)
+        first, second = self.store.load()
+        self.assertEqual(first, installed)
+        self.assertEqual((status, output), (130, ""))
+        self.assertIn(second.snapshot_id, error)
+        self.assertIn("已保存", error)
+        self.assertNotIn("同步中断", error)
+        self.assertFalse(read_only["executed"])
+        self.assertEqual(read_only["error"]["code"], "cancelled")
+
+    def test_measurement_that_finishes_saving_late_cannot_replace_newer_reading(self):
+        original = storage.Reading.capture
+        committed = []
+
+        def delay(analysis):
+            reading = original(analysis)
+            self.target.write_bytes(b"new" * 16384)
+            committed.append(self.invoke("--save-snapshot", "--yes")["snapshot"])
+            return reading
+
+        with mock.patch.object(storage.Reading, "capture", side_effect=delay):
+            rejected = self.save(status=1)
+        self.assertFalse(rejected["executed"])
+        self.assertEqual(self.report("--list-snapshots")["snapshots"], committed)
+        self.assertEqual(self.report("--compare", "latest")["changes"]["net_bytes"], 0)
+
+    def test_delaying_before_save_does_not_redate_the_scan(self):
+        earlier = analyze_path(self.root, include_empty=True)
+        self.target.write_bytes(b"x" * 65536)
+        newer = self.save()
+        raw = self.file.read_bytes()
+        with self.assertRaises(SnapshotError):
+            self.store.save(earlier, self.scope)
+        self.assertEqual(self.file.read_bytes(), raw)
+        self.assertEqual(self.store.load()[0].summary(), newer["snapshot"])
+
     def test_concurrent_writers_extend_the_last_committed_history(self):
         scan = analyze_path(self.root, include_empty=True)
         entered, unblock = threading.Event(), threading.Event()
@@ -406,7 +575,8 @@ class SnapshotTests(unittest.TestCase):
         with mock.patch.object(storage, "_replace", side_effect=slow_replace), ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(self.store.save, scan, self.scope)
             self.assertTrue(entered.wait(5))
-            second = pool.submit(self.store.save, scan, self.scope)
+            later = analyze_path(self.root, include_empty=True)
+            second = pool.submit(self.store.save, later, self.scope)
             unblock.set()
             left, right = first.result(timeout=5), second.result(timeout=5)
         self.assertEqual(right[0], left[1])
@@ -415,7 +585,7 @@ class SnapshotTests(unittest.TestCase):
     def test_stale_writer_cannot_become_latest_and_relative_xdg_falls_back(self):
         self.save()
         record = self.store.load()[0]
-        with mock.patch.object(storage.time, "time_ns", return_value=record.observed_ns - 10):
+        with mock.patch("time.time_ns", return_value=record.observed_ns - 10):
             self.save(status=1)
             self.report("--compare", "latest", status=1)
         self.assertEqual(self.store.load(), [record])
