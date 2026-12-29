@@ -292,13 +292,18 @@ finally:
         def capture(screen, *args, **kwargs):
             before = len(screen.lines)
             draw(screen, *args, **kwargs)
-            frames.append([line for line in screen.lines[before:] if "%" in line])
+            frames.append([
+                line for line in screen.lines[before:]
+                if "只读" in line and line.rstrip().endswith(("data", "database"))
+            ])
 
         with mock.patch.object(space_tui, "_draw_browser", side_effect=capture):
             self.review(_FakeScreen([ord("r"), ord("q")]), analyzer)
         self.assertEqual(calls, 2)
         self.assertIn("未测", frames[0][0])
+        self.assertNotIn("0.0%", frames[0][0])
         self.assertNotIn("未测", frames[0][1])
+        self.assertIn("0.0%", frames[0][1])
         self.assertNotIn("未测", frames[1][0])
         self.assertIn("未测", frames[1][1])
 

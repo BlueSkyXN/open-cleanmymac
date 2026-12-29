@@ -46,7 +46,7 @@ fail-closed，不会伪报成功。
 上图由当前 Clean TUI 的生产绘制函数生成，使用固定合成候选。更多画面见
 [docs/PREVIEW.md](docs/PREVIEW.md)。
 
-> 当前源码版本为 `0.25.0`。下载稳定版请查看 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases)。
+> 当前源码版本为 `0.25.0`。下载稳定版请查看 [GitHub Releases](https://github.com/BlueSkyXN/open-cleanmymac/releases)。下文标注“未发布”的功能需要从当前源码运行。
 > 升级前请查看[清理保护的变化](#清理保护)。
 > 完整范围与 JSON/Run 版本见 [Agent Runtime 当前状态](docs/AGENT_RUNTIME_STATUS.md)。
 
@@ -217,6 +217,21 @@ Optimize 显示两项维护任务的可用性。非 TTY 无参数启动输出帮
 
 ### 扫描与审阅
 
+**Analyze 刷新对比（未发布）**。用 `openclean analyze PATH --interactive` 打开要观察的目录，完成构建或下载后按 `R`。列表会显示本层各项已分配空间的变化。按 `V` 查看[变化明细](docs/PREVIEW.md#analyze-空间浏览)，包括 `--top` 之外的变化、这次没再看到的项目和无法比较的原因。行式浏览用 `r` 刷新。默认退出即丢弃本次会话记录。
+
+部分内容无法读取时，列表标出已测容量或“未测”。变化列中的“—”表示无法可靠比较。目录占用减少可能来自移走文件或改名，卷可用空间的变化另列。
+
+**跨次对比（未发布）**。例如，在项目根目录保存今天的计量，明天回到同一目录查看变化。
+
+```bash
+openclean analyze . --save-snapshot --yes   # 只保存计量，重复执行会一并报告与上次的差异
+openclean analyze . --compare latest        # 重新扫描，与最近一次快照对比，不改写历史
+openclean analyze . --list-snapshots        # 查看快照编号、时间和已测容量
+openclean analyze . --diff BEFORE AFTER     # 将 BEFORE、AFTER 换成两个快照编号，离线比较
+```
+
+快照只保存在本机，包含本层项目名称和计量元数据。每个目录最多保留最近 8 份、合计 16 MiB。扫描不完整时保留已有记录。快照功能与清理选择互斥，详见[存储和比较边界](implementation/README.md#跨会话空间快照)。
+
 Purge 报告搜索深度和受限目录数。达到上限时保留已发现项，返回不完整状态和退出码 1，
 可用 `purge PATH --max-depth N` 增加深度。Analyze 的文本报告会另列前 N 项之外的已选路径。
 ExFAT 上需要移入废纸篓的候选在扫描时标为不可执行。预览列明同卷移动即时释放的文件数据为 0 B，
@@ -287,6 +302,7 @@ Zig 新增 `.zig-cache`、`zig-out`，仅在相邻 `build.zig` 为普通非云�
 | 操作 | 是否写入 | 可恢复性 |
 |---|---|---|
 | `scan`、不带 `--yes` 的 `clean` / `purge` / `analyze` | 否 | 不适用 |
+| `analyze PATH --save-snapshot --yes` | 是 | 仅保存并轮换本机计量记录，不清理文件 |
 | 普通 `clean` / `purge` / `analyze --yes` | 是 | 通常移到同卷 Trash |
 | `clean trash --select EXACT_ROOT --include-confirm --yes` | 是 | 永久删除所选 Trash 内容 |
 | Docker prune | 是 | 永久操作，不经过 Trash |

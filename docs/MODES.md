@@ -20,6 +20,8 @@ TUI；TTY 只表示终端能力，不推断调用者是人还是程序（自动�
 | `openclean analyze PATH --json` | 始终机器输出，即使连接 PTY | 已有 |
 | `openclean {clean,purge,analyze} ... --interactive` | 显式全屏 TUI | 可用 |
 | `openclean analyze PATH --line-interactive` | 行式只读导航 | 已有，保持其只读限制 |
+| `openclean analyze PATH --compare ID` | 明确选择本机快照，与当前扫描对比；可用全屏、行式、文本或 JSON | 未发布，只读，不进入清理审阅 |
+| `openclean analyze PATH --save-snapshot --yes`、`--list-snapshots`、`--diff BEFORE AFTER` | 显式一次性操作，即使在 TTY 也只输出文本或 JSON | 未发布，拒绝交互模式和清理选择，只有保存可写本机历史 |
 
 `--interactive` 需要 stdin 与 stdout 同时连接终端，缺失时在扫描前报
 `interactive_requires_terminal`（exit 2）。显式 `--interactive` 失败（例如终端不支持

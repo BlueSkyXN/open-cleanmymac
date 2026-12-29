@@ -63,6 +63,8 @@ from .runtime.run_store import RunStore, finding_to_dict, default_run_store_dir
 from .scan_tui import ScanScreenFailure, start_scan_screen
 from .scanpoints import DOMAINS
 from .selection_file import SelectionFileError, load_selection_file
+from .space_changes import SpaceChanges, partial_paths, percent_label, size_label
+from .space_snapshots import Baseline, Snapshot, SnapshotError, SnapshotStore, snapshot_rules
 from .space_tui import SpaceReviewResult, SpaceTUIUnavailable, review_space
 from .terminal_ui import pad_cells, safe_text, safety_label
 from .strategies.registry import StrategyRegistry, pack_hash
@@ -1360,6 +1362,117 @@ def _print_large_report(result, args: argparse.Namespace) -> None:
     _print_issues(result)
 
 
+def _snapshot_label(snapshot: Snapshot) -> str:
+    summary = snapshot.summary()
+    partial = f" · 部分计量 {summary['partial_count']} 项" if summary["partial_count"] else ""
+    return (f"{snapshot.snapshot_id} · {snapshot.observed_at} · {summary['entry_count']} 项"
+            f" · 已测 {human(summary['allocated_bytes'])}{partial}")
+
+
+def _snapshot_report(
+    args, store: SnapshotStore, mode: str, *, before: Snapshot | None = None,
+    after: Snapshot | None = None, changes: SpaceChanges | None = None,
+    analysis: SpaceAnalysis | None = None,
+) -> int:
+    saved = mode == "snapshot-save" and after is not None
+    complete = (analysis is None or analysis.complete) and (
+        saved or (changes is not None and not changes.unavailable)
+    )
+    if args.json:
+        _print_json({
+            "command": "analyze", "mode": mode, "root": str(store.root),
+            "complete": complete, "saved": saved, "reclaimable_bytes": 0,
+            "baseline": before.summary() if before else None,
+            "snapshot": after.summary() if after else None,
+            "changes": changes.to_dict() if changes else None,
+            "issues": [_issue_payload(issue) for issue in analysis.issues] if analysis else [],
+        }, redact_paths=args.redact_paths, path_seeds=args._raw_argv)
+    else:
+        print(f"空间快照 · {safe_text(store.root)}")
+        if after:
+            print(("已保存 " if saved else "目标快照 ") + _snapshot_label(after))
+        if changes:
+            for line in changes.details():
+                print(safe_text(line))
+        if saved and (changes is None or changes.unavailable):
+            print("已建立新的比较基线。下次可用 --compare latest 查看变化。")
+        if analysis:
+            _print_issues(analysis)
+    return 0 if complete else 1
+
+
+def _snapshot_command(args, mode: str) -> int:
+    """快照命令单独分派，--yes 只能授权保存，不进入选择、清理或菜单提交路径。"""
+    offline = args.list_snapshots or args.diff is not None
+    if args.select:
+        raise DisplayModeError("快照操作不能与 --select 合用。请单独运行普通 analyze 审阅清理选择。")
+    if args.save_snapshot and not args.yes:
+        raise DisplayModeError("保存本机计量记录需要 --save-snapshot --yes。")
+    if args.yes and not args.save_snapshot:
+        raise DisplayModeError("快照查询和对比只读，请去掉 --yes。")
+    if args.compare is None and (args.interactive or args.line_interactive):
+        raise DisplayModeError("保存、列出和比较两份历史快照使用一次性报告；交互对比请用 --compare ID。")
+    if offline and (args.ignore or args.rules is not None):
+        raise DisplayModeError("历史查询不扫描目录，不能重新指定 --ignore 或 --rules。")
+    identifiers = args.diff or ([args.compare] if args.compare is not None else [])
+    if any(not re.fullmatch(r"latest|[0-9a-f]{12}", value) for value in identifiers):
+        raise DisplayModeError("快照编号应为 latest 或 --list-snapshots 列出的 12 位编号。")
+    store = SnapshotStore(args.path)
+    if offline:
+        records = store.load()
+        if args.diff:
+            before, after = (store.resolve(records, key) for key in args.diff)
+            return _snapshot_report(args, store, "snapshot-diff", before=before, after=after,
+                                    changes=before.compare(store.root, after))
+        if args.json:
+            _print_json({"command": "analyze", "mode": "snapshot-list", "root": str(store.root),
+                         "complete": True, "reclaimable_bytes": 0,
+                         "snapshots": [s.summary() for s in reversed(records)]},
+                        redact_paths=args.redact_paths, path_seeds=args._raw_argv)
+        else:
+            print(f"空间快照 · {safe_text(store.root)} · 最新在前")
+            if not records:
+                print("没有已保存的快照。可用 --save-snapshot --yes 保存第一次计量。")
+            for snapshot in reversed(records):
+                print(_snapshot_label(snapshot))
+        return 0
+
+    knowledge, scope = snapshot_rules(KnowledgeBase.load_configured(args.rules), args.ignore, store)
+    protection = IgnoreRules(args.ignore, knowledge_base=knowledge)
+    baseline = None
+    if args.compare is not None:
+        snapshot = store.resolve(store.load(), args.compare)
+        if snapshot.scope != scope:
+            raise SnapshotError("忽略或保护规则与快照不同。请使用相同规则，或保存一份新快照。")
+        baseline = Baseline(store.root, snapshot)
+        if mode == "tui":
+            try:
+                review_space(store.root, protection=protection, top=args.top,
+                             allow_execution=False, baseline=baseline)
+                return 0
+            except SpaceTUIUnavailable as exc:
+                if args.interactive:
+                    return _fail(args, "analyze", "interactive_unavailable", str(exc))
+                print(f"{exc}；回退到行式只读导航。", file=sys.stderr)
+                mode = "line"
+        if mode == "line":
+            return run_space_browser(store.root, protection=protection, top=args.top, baseline=baseline)
+
+    control = Control()
+    analysis = _run_interruptible_scan(control, analyze_path, store.root, control=control,
+                                       protection=protection, include_empty=True)
+    if baseline:
+        return _snapshot_report(args, store, "snapshot-compare", before=baseline.snapshot,
+                                changes=baseline.compare(analysis), analysis=analysis)
+    if not analysis.complete:
+        return _snapshot_report(args, store, "snapshot-save", analysis=analysis,
+                                changes=SpaceChanges("扫描不完整，未保存快照。"))
+    previous, current = store.save(analysis, scope)
+    return _snapshot_report(args, store, "snapshot-save", before=previous, after=current,
+                            changes=previous.compare(store.root, current) if previous else None,
+                            analysis=analysis)
+
+
 def _print_analyze_report(
     analysis: SpaceAnalysis,
     as_json: bool,
@@ -1373,8 +1486,8 @@ def _print_analyze_report(
     selected = selected or []
     selected_paths = {item.path for item in selected}
     entries = analysis.entries[:top] if top else analysis.entries
+    total = analysis.total
     if as_json:
-        total = analysis.total
         entry_count_total = len(analysis.entries)
         entry_count_returned = len(entries)
         _print_json({
@@ -1444,7 +1557,7 @@ def _print_analyze_report(
         }, redact_paths=redact_paths, path_seeds=path_seeds)
         return
 
-    print(f"\n空间分析：{analysis.root}")
+    print(f"\n空间分析：{safe_text(analysis.root)}")
     if analysis.volume_total is not None and analysis.volume_free is not None:
         print(
             f"卷空间：{human(analysis.volume_free)} 可用 / "
@@ -1456,6 +1569,7 @@ def _print_analyze_report(
             "公开列表不提供精确占用，本工具不会自动删除"
         )
     print("─" * 88)
+    partial = partial_paths(analysis)
     for entry in entries:
         marker = "[x]" if entry.item.path in selected_paths else "[ ]"
         cloud = (
@@ -1464,13 +1578,13 @@ def _print_analyze_report(
             else ""
         )
         print(
-            f"{marker} {human(entry.item.size):>10}  {entry.percent:6.1f}%  "
-            f"{entry.item.path}{cloud}{_item_annotations(entry.item)}"
+            f"{marker} {pad_cells(size_label(entry.item, partial), 13, right=True)}  {percent_label(entry, partial)}  "
+            f"{safe_text(entry.item.path)}{cloud}{_item_annotations(entry.item)}"
         )
     if not entries:
         if analysis.cancelled:
             print("用户取消；本次分析未完整执行。")
-        elif analysis.complete:
+        elif analysis.complete and not partial:
             print("扫描完成，此目录没有可显示的一级项目。")
         else:
             print("分析不完整，部分位置无法读取；完整问题见下方列表。")
@@ -1486,7 +1600,10 @@ def _print_analyze_report(
             print("已选且在显示范围之外")
             for item in hidden_selection:
                 print(f"[x] {human(item.size):>10}  {safe_text(item.path)}")
-    print(f"当前层级合计：{human(analysis.total)}")
+    if partial or analysis.cancelled:
+        print(f"当前层级已测：{human(total)}（部分内容未计量）" if total else "当前层级容量未测全。")
+    else:
+        print(f"当前层级合计：{human(total)}")
     if cleanup is not None:
         _print_cleanup_summary(cleanup)
     elif selected:
@@ -1962,15 +2079,21 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
         "--top",
         type=_nonnegative_int,
         default=0,
-        help="仅显示最大的 N 项；0 表示全部",
+        help="列表仅显示最大的 N 项；0 表示全部。刷新对比覆盖本层全部项目",
     )
     _add_rule_options(analyze)
+    history = analyze.add_mutually_exclusive_group()
+    history.add_argument("--save-snapshot", action="store_true",
+                         help="配合 --yes 保存本层计量并对比上次快照，每目录保留最近 8 份、合计最多 16 MiB")
+    history.add_argument("--compare", metavar="ID", help="只读对比当前目录与已存快照，latest 表示最近一次")
+    history.add_argument("--list-snapshots", action="store_true", help="列出该目录的本机快照，不扫描目录")
+    history.add_argument("--diff", nargs=2, metavar=("BEFORE", "AFTER"), help="只读比较两份快照，不扫描目录")
     analyze_mode = analyze.add_mutually_exclusive_group()
     analyze_mode.add_argument(
         "--interactive",
         action="store_true",
         help=(
-            "显式进入全屏 TUI；需要 stdin/stdout 均连接终端，"
+            "显式进入全屏 TUI，R 刷新对比，V 查看变化；需要 stdin/stdout 均连接终端，"
             "不能与 --json 或 --select 同时使用"
         ),
     )
@@ -1982,12 +2105,12 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
     analyze_mode.add_argument(
         "--line-interactive",
         action="store_true",
-        help="使用兼容的行式只读导航器，而不是 curses 全屏界面",
+        help="使用行式只读导航，输入 r 刷新并查看本层变化",
     )
     analyze.add_argument(
         "--yes",
         action="store_true",
-        help="允许在全屏确认或精确 --select 后移动所选项到同卷 Trash",
+        help="配合 --save-snapshot 时仅授权保存快照；普通分析中允许在全屏确认或精确 --select 后移动到同卷 Trash",
     )
     analyze.add_argument(
         "--select",
@@ -2571,8 +2694,20 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
     if args.cmd == "analyze":
         try:
             analyze_mode = _display_mode(args, "analyze")
+            if args.save_snapshot or args.compare is not None or args.list_snapshots or args.diff:
+                return _snapshot_command(args, analyze_mode)
         except DisplayModeError as exc:
             return _fail(args, "analyze", exc.code, f"analyze：{exc}")
+        except SnapshotError as exc:
+            return _fail(args, "analyze", "snapshot_unavailable", str(exc), exit_code=1)
+        except KnowledgeBaseError as exc:
+            return _fail(args, "analyze", "rules_error", f"规则加载失败：{exc}")
+        except AnalyzeError as exc:
+            return _fail(args, "analyze", "invalid_path", str(exc))
+        except ScanScreenFailure as exc:
+            return _fail(args, "analyze", "scan_screen_failed", str(exc), exit_code=1)
+        except KeyboardInterrupt:
+            return _fail(args, "analyze", "cancelled", "已取消。", exit_code=130)
         try:
             ignore = _load_ignore_rules(args)
         except KnowledgeBaseError as exc:

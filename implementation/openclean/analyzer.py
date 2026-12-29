@@ -24,9 +24,15 @@ from .models import FileFacts, Item, ScanIssue, ScanResult, normalize_path
 from .predicates import Predicate
 from .scanpoints import ScanPoint
 
+MAX_COMPARISON_ENTRIES = 20_000
+
 
 class AnalyzeError(ValueError):
     pass
+
+
+def directory_identity(value: os.stat_result) -> tuple[int, int, int, int]:
+    return value.st_dev, value.st_ino, value.st_uid, getattr(value, "st_flags", 0)
 
 
 @dataclass(frozen=True)
@@ -51,6 +57,20 @@ class SpaceAnalysis:
     # 浏览补充行不进入 CLI/JSON 的清理候选集合。
     browse_entries: list[SpaceEntry] | None = None
     root_identity: tuple[int, int, int, int] | None = None
+    # 枚举过但未计量的名字不能当作消失。跨会话比较只保留这些名字的摘要。
+    skipped_names: set[str] = field(default_factory=set, repr=False)
+    link_groups: dict[tuple[int, int], set[Path]] = field(default_factory=dict, repr=False)
+    untracked_links: set[Path] = field(default_factory=set, repr=False)
+    comparison_limit: bool = False
+
+    @classmethod
+    def failed_refresh(cls, path: Path, error: AnalyzeError) -> SpaceAnalysis:
+        root = normalize_path(path)
+        return cls(root, issues=[ScanIssue("refresh_failed", str(error), "analyze", root)])
+
+    @property
+    def rows(self) -> list[SpaceEntry]:
+        return self.browse_entries if self.browse_entries is not None else self.entries
 
     @property
     def total(self) -> int:
@@ -204,9 +224,7 @@ def analyze_path(
     if protection.should_ignore(root_facts):
         raise AnalyzeError(f"分析路径命中忽略或保护规则：{root}")
 
-    analysis = SpaceAnalysis(root=root, root_identity=(
-        root_stat.st_dev, root_stat.st_ino, root_stat.st_uid, getattr(root_stat, "st_flags", 0),
-    ))
+    analysis = SpaceAnalysis(root=root, root_identity=directory_identity(root_stat))
     try:
         candidate_paths = []
         for entry in scandir_entries(root):
@@ -235,6 +253,18 @@ def analyze_path(
     )
     analysis.issues.extend(scan_result.issues)
     analysis.cancelled = scan_result.cancelled
+    # 在丢弃本轮去重证据前只保留一级归属，不重走目录。链接过多只影响相关行。
+    analysis.comparison_limit = len(candidate_paths) > MAX_COMPARISON_ENTRIES
+    if not analysis.comparison_limit:
+        analysis.skipped_names = {os.path.basename(path) for path in candidate_paths}
+        analysis.skipped_names.difference_update(item.path.name for item in scan_result.items)
+        link_count = sum(len(links) for links in scan_result._hardlinks.values())
+        if link_count > MAX_COMPARISON_ENTRIES:
+            analysis.untracked_links = {item.path for item in scan_result._hardlinks}
+        else:
+            for item, links in scan_result._hardlinks.items():
+                for identity in links:
+                    analysis.link_groups.setdefault(identity, set()).add(item.path)
     prepared_items: list[Item] = []
     for item in scan_result.items:
         prepared = replace(

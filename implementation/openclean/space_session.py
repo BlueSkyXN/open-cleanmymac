@@ -9,9 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from .analyzer import AnalysisUpdate, SpaceAnalysis, analyze_path
+from .analyzer import MAX_COMPARISON_ENTRIES, AnalysisUpdate, SpaceAnalysis, analyze_path, directory_identity
 from .macos import scan_symlink_anchor, symlink_component
 from .scan_tui import PauseObservableControl
+from .space_changes import SpaceChanges, compare_space
+from .space_snapshots import Baseline
 
 __all__ = [
     "AnalysisJob",
@@ -96,7 +98,7 @@ def _identity(path: Path):
     value = path.lstat()
     if not stat.S_ISDIR(value.st_mode):
         return None
-    return value.st_dev, value.st_ino, value.st_uid, getattr(value, "st_flags", 0)
+    return directory_identity(value)
 
 
 @dataclass
@@ -105,36 +107,85 @@ class CachedView:
     identity: tuple
     cursor: int = 0
     observed_at: float = 0.0
+    changes: SpaceChanges | None = None
+    baseline_only: bool = False
+
+    @property
+    def entry_count(self) -> int:
+        count = len(self.analysis.rows) + len(self.analysis.skipped_names)
+        if self.changes:
+            count += sum(row.after is None for row in self.changes.rows.values())
+        return count
 
 
 class SpaceCache:
-    def __init__(self, max_views=16, max_entries=20_000):
+    def __init__(self, max_views=16, max_entries=MAX_COMPARISON_ENTRIES, *, baseline: Baseline | None = None):
         self.max_views = max_views
         self.max_entries = max_entries
+        self.baseline = baseline
         self._views: OrderedDict[Path, CachedView] = OrderedDict()
 
-    @staticmethod
-    def _count(analysis):
-        return len(analysis.browse_entries if analysis.browse_entries is not None else analysis.entries)
+    def needs_refresh(self, path: Path) -> bool:
+        view = self._views.get(path)
+        return bool(view and view.baseline_only)
 
-    def put(self, analysis, cursor=0):
-        self._views.pop(analysis.root, None)
-        if analysis.cancelled or self._count(analysis) > self.max_entries:
-            return
+    def put(self, analysis: SpaceAnalysis, cursor=0, *, refresh=False) -> SpaceChanges | None:
+        root = analysis.root
+        previous = self._views.get(root)
+        pinned = self.baseline is not None and self.baseline.root == root
+        if analysis.cancelled:
+            return SpaceChanges("扫描已取消，本次不比较。") if refresh or pinned else None
+        if refresh:
+            # 父页已重扫，旧子页只能作比较依据，不可在下钻时当作新结果。
+            for path, view in self._views.items():
+                if path != root and path.is_relative_to(root):
+                    view.baseline_only = True
+        if analysis.root_identity is None:
+            if previous:
+                previous.baseline_only = True
+            return SpaceChanges("目录身份无法核实，本次不比较。") if refresh or pinned else None
         try:
-            identity = _identity(analysis.root)
+            identity = _identity(root)
         except OSError:
-            return
+            identity = None
         if identity is None or identity != analysis.root_identity:
-            return
-        self._views[analysis.root] = CachedView(analysis, identity, cursor, time.monotonic())
+            self.discard(root)
+            return SpaceChanges("目录身份无法核实，本次不比较。") if refresh or pinned else None
+        if previous and identity != previous.identity:
+            self.discard(root)
+            previous = None
+        if len(analysis.rows) + len(analysis.skipped_names) > self.max_entries or analysis.comparison_limit:
+            if previous:
+                previous.baseline_only = True
+            return SpaceChanges("超出比较上限，请进入子目录后刷新。") if refresh or pinned else None
+
+        now = time.monotonic()
+        changes = None
+        if pinned:
+            changes = self.baseline.compare(analysis)
+        elif refresh:
+            changes = (compare_space(previous.analysis, analysis, now - previous.observed_at)
+                       if previous else SpaceChanges("没有可用的同目录记录，已重新开始计量。"))
+        if previous and previous.analysis.complete and not analysis.complete:
+            # 仍展示刚取得的部分结果。下一次刷新继续和上次完整计量比较。
+            previous.baseline_only = True
+            return changes
+        view = CachedView(analysis, identity, cursor, now, changes)
+        # 大量路径同时迁入、迁出时，明细仍可查看，但优先缓存当前结果供下次比较。
+        if view.entry_count > self.max_entries:
+            view.changes = None
+            view.baseline_only = pinned
+        self._views[root] = view
+        self._views.move_to_end(root)
         while (len(self._views) > self.max_views or
-               sum(self._count(view.analysis) for view in self._views.values()) > self.max_entries):
+               sum(item.entry_count for item in self._views.values()) > self.max_entries or
+               sum(len(item.analysis.link_groups) for item in self._views.values()) > self.max_entries):
             self._views.popitem(last=False)
+        return changes
 
     def get(self, path):
         view = self._views.get(path)
-        if view is None:
+        if view is None or view.baseline_only:
             return None
         try:
             same = _identity(path) == view.identity

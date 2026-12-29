@@ -14,9 +14,11 @@ from .models import Item, ScanIssue, normalize_path
 from .navigator import RevealError, reveal_in_finder
 from .predicates import Predicate
 from .scan_tui import ScanScreenFailure
+from .space_changes import SpaceChanges, partial_paths, percent_label, signed_size, size_label
 from .space_session import AnalysisJob, SpaceCache
+from .space_snapshots import Baseline
 from .terminal_ui import (
-    ConfirmationList, clip_cells, draw_footer, draw_small_screen, draw_text, init_styles,
+    ConfirmationList, cell_width, clip_cells, draw_footer, draw_small_screen, draw_text, init_styles,
     small_screen, wrap_cells, pad_cells,
 )
 
@@ -158,8 +160,7 @@ def _toggle_item(item: Item, selected: dict[Path, Item]) -> str:
 
 
 def _visible_entries(analysis: SpaceAnalysis, top: int) -> list[SpaceEntry]:
-    entries = analysis.browse_entries if analysis.browse_entries is not None else analysis.entries
-    return entries[:top] if top else entries
+    return analysis.rows[:top] if top else analysis.rows
 
 
 def _select_level(actionable, selected, index):
@@ -173,19 +174,6 @@ def _select_level(actionable, selected, index):
     return additions
 
 
-def _partial_paths(analysis: SpaceAnalysis) -> set[Path]:
-    """把 blocking issue 索引到当前根的一级子项，供同一页面重复绘制。"""
-    root_parts = analysis.root.parts
-    depth = len(root_parts)
-    paths = set()
-    for issue in analysis.issues:
-        if issue.blocking and issue.path is not None:
-            parts = issue.path.parts
-            if len(parts) > depth and parts[:depth] == root_parts:
-                paths.add(analysis.root / parts[depth])
-    return paths
-
-
 def _draw_browser(
     screen,
     analysis: SpaceAnalysis,
@@ -194,17 +182,26 @@ def _draw_browser(
     selected: dict[Path, Item],
     message: str,
     *,
-    partial_paths: set[Path] | None = None,
+    partial: set[Path] | None = None,
     index: SelectionIndex | None = None,
+    changes: SpaceChanges | None = None,
+    read_only: bool = False,
 ) -> None:
-    if partial_paths is None:
-        partial_paths = _partial_paths(analysis)
+    if partial is None:
+        partial = partial_paths(analysis)
     if index is None:
         index = SelectionIndex(selected)
         index.rebuild()
     screen.erase()
     height, width = screen.getmaxyx()
-    _safe_add(screen, 0, 1, "Analyze · 空间浏览", width, "title")
+    comparing = changes is not None and not changes.unavailable
+    title = "Analyze · 快照对比" if changes and changes.baseline_label else "Analyze · 空间浏览"
+    if comparing:
+        summary = changes.summary
+        if cell_width(title + "   " + summary) > width - 2:
+            summary = f"变化 {changes.net_label}" + (f" · 跳过 {changes.skipped} 项" if changes.skipped else "")
+        title += "   " + summary
+    _safe_add(screen, 0, 1, title, width, "title")
     _safe_add(screen, 1, 1, clip_cells(analysis.root, width - 3, tail=True), width, "muted")
     volume = ""
     if analysis.volume_total is not None and analysis.volume_free is not None:
@@ -214,27 +211,48 @@ def _draw_browser(
         )
     if analysis.local_snapshots_checked:
         volume += f" · TM 本地快照 {len(analysis.local_snapshots)}"
-    _safe_add(screen, 2, 1, f"全局已选 {len(selected)} 项 · {human(_selected_total(selected))}{volume}", width)
+    if read_only:
+        context = changes.baseline_label if changes and changes.baseline_label else "本层仅有会话内计量"
+        scope = "只读浏览"
+    else:
+        context = f"全局已选 {len(selected)} 项 · {human(_selected_total(selected))}"
+        scope = index.scope_summary(analysis.root)
+    _safe_add(screen, 2, 1, context + volume, width)
     status = ("分析不完整" if not analysis.complete else "占用不等于垃圾")
     if analysis.issues:
         status += f" · {len(analysis.issues)} 处提示"
     entry_count = len(_visible_entries(analysis, 0))
     if len(entries) < entry_count:
         status += f" · 显示最大 {len(entries)}/{entry_count} 项（占比基于全部）"
-    _safe_add(screen, 3, 1, f"{index.scope_summary(analysis.root)} · {status}", width,
+    _safe_add(screen, 3, 1, f"{scope} · {status}", width,
               "warning" if not analysis.complete else "muted")
-    actionable = any(e.item.actionable for e in entries)
+    compact = comparing and width < 66
+    covered = analysis.root in selected or index.covering_ancestor(analysis.root) is not None
+    state_width = 6 if compact and not covered else 10
+    use_bar = width >= (106 if comparing else 90)
+    header = f"  {pad_cells('计量' if read_only else '选择', state_width)} {pad_cells('已分配', 13, right=True)} "
+    if comparing:
+        header += pad_cells("变化", 10, right=True) + "  "
+    if not compact:
+        header += "   占比  "
+    header += (" " * 12 if use_bar else "") + "  名称"
+    _safe_add(screen, 4, 1, header, width, "muted")
+    actionable = not read_only and any(e.item.actionable for e in entries)
     actions = " · Space 选择 · A 全选" if actionable else " · 本页仅浏览"
     if actionable or selected:
         actions += " · Delete 汇总"
-    footer = draw_footer(screen, "↑↓ 移动 · →/Enter 进入 · ← 返回 · R 刷新 · I 详情 · E 问题 · O Finder" + actions + " · Q 退出")
+    compare_hint = " · V 变化明细" if comparing else ""
+    footer = draw_footer(screen, "↑↓ 移动 · →/Enter 进入 · ← 返回 · R 刷新对比" + compare_hint
+                         + " · I 详情 · E 问题 · O Finder" + actions + " · Q 退出")
     visible = max(1, footer - 8)
     offset = max(0, min(cursor - visible + 1, len(entries) - visible))
     for index_row in range(offset, min(len(entries), offset + visible)):
         item = entries[index_row].item
         prefix = "▸" if index_row == cursor else " "
         marker_char, annotation = index.marker(item)
-        if not item.actionable:
+        if read_only:
+            state = "完整" if item.path not in partial else "部分" if item.size else "未知"
+        elif not item.actionable:
             state = "只读"
         elif annotation:
             state = f"[{marker_char}] {annotation}"
@@ -247,21 +265,36 @@ def _draw_browser(
             else ""
         )
         filled = max(0, min(10, round(entries[index_row].percent / 10)))
-        bar = ("━" * filled + "─" * (10 - filled) + "  ") if width >= 90 else ""
-        partial = item.excluded_paths or item.path in partial_paths
-        size = "未测" if partial and not item.size else human(item.size)
+        bar = ("━" * filled + "─" * (10 - filled) + "  ") if use_bar else ""
+        size = size_label(item, partial)
+        change_column = ""
+        if comparing:
+            change = changes.rows.get(item.path)
+            delta = change.delta if change else 0
+            label = signed_size(delta) if delta is not None else "—"
+            change_column = pad_cells(label, 10, right=True) + "  "
         name = item.path.name if item.path is not None else ""
-        line = (f"{prefix} {pad_cells(state, 10)} {pad_cells(size, 10, right=True)} "
-                f"{entries[index_row].percent:6.1f}%  {bar}{arrow} {name}{cloud}")
-        role = "focus" if index_row == cursor else "warning" if not item.actionable else "plain"
+        percent = "" if compact else percent_label(entries[index_row], partial) + "  "
+        if use_bar and not item.size and item.path in partial:
+            bar = " " * 12
+        line = (f"{prefix} {pad_cells(state, state_width)} {pad_cells(size, 13, right=True)} "
+                f"{change_column}{percent}{bar}{arrow} {name}{cloud}")
+        warn = item.path in partial if read_only else not item.actionable
+        role = "focus" if index_row == cursor else "warning" if warn else "plain"
         _safe_add(screen, 5 + index_row - offset, 1, line, width, role)
     if not entries:
-        _safe_add(screen, 5, 1, "此目录没有可显示的项目。", width, "muted")
+        empty = "此目录没有可显示的项目。" if analysis.complete else "未取得可显示的项目，按 E 查看问题。"
+        _safe_add(screen, 5, 1, empty, width, "muted")
     elif entries[cursor].item.path is not None:
         _safe_add(screen, footer - 3, 1, clip_cells(entries[cursor].item.path, width - 3, tail=True), width, "muted")
-    reason = index.focus_note(entries[cursor].item) if entries else ""
-    _safe_add(screen, footer - 2, 1, reason, width, "warning" if reason else "muted")
+    reason = index.focus_note(entries[cursor].item) if entries and not read_only else ""
+    if read_only and entries and comparing:
+        change = changes.rows.get(entries[cursor].item.path)
+        reason = change.describe() if change else "本项占用未变化"
+    _safe_add(screen, footer - 2, 1, reason, width, "warning" if reason and not read_only else "muted")
     warning = next((issue.message for issue in analysis.issues if issue.blocking), "")
+    if changes is not None and changes.unavailable:
+        warning = changes.unavailable
     _safe_add(screen, footer - 1, 1, message or warning, width,
               "warning" if warning and not message else "muted")
     screen.refresh()
@@ -448,7 +481,7 @@ def _draw_details(screen, title, lines, offset, *, layout=None):
     screen.erase()
     height, width = screen.getmaxyx()
     _safe_add(screen, 0, 1, title, width, "title")
-    footer = draw_footer(screen, "↑↓ 滚动 · Esc/← 返回 · Q 取消审阅")
+    footer = draw_footer(screen, "↑↓ 滚动 · PgUp/PgDn 翻页 · Esc/← 返回 · Q 取消审阅")
     if layout is None:
         layout = _DetailLayout(lines)
     offset, visible = layout.page(max(1, width - 4), offset, max(1, footer - 3))
@@ -460,7 +493,7 @@ def _draw_details(screen, title, lines, offset, *, layout=None):
 
 def _run_space_review(
     screen, start: Path, *, protection: Predicate, top: int, allow_execution: bool,
-    analyzer=analyze_path, revealer=reveal_in_finder, on_scan_start=None,
+    analyzer=analyze_path, revealer=reveal_in_finder, on_scan_start=None, baseline: Baseline | None = None,
 ) -> SpaceReviewResult:
     screen.keypad(True)
     init_styles()
@@ -474,13 +507,14 @@ def _run_space_review(
     index = SelectionIndex(selected)
     index.rebuild()
     origins: dict[Path, Path] = {}
-    cache = SpaceCache()
+    cache = SpaceCache(baseline=baseline)
     cursor = 0
     message = "浏览/预览模式；不会修改文件。" if not allow_execution else "已允许执行；仍需选择和双重确认。"
     mode = "browse"
     analysis = None
     entries = []
-    partial_paths = set()
+    partial = set()
+    changes = None
     needs_analysis = True
     force = False
     complete = True
@@ -503,10 +537,12 @@ def _run_space_review(
             continue
         if mode == "browse":
             if needs_analysis:
-                view = None if force else cache.get(current)
+                refreshing = force or cache.needs_refresh(current)
+                view = None if refreshing else cache.get(current)
                 force = False
                 if view is not None:
                     analysis = view.analysis
+                    changes = view.changes
                     cursor = view.cursor
                     message = f"会话缓存（{time.monotonic() - view.observed_at:.0f} 秒前）；R 刷新，提交前重新复核。"
                 else:
@@ -514,25 +550,34 @@ def _run_space_review(
                         analysis, action = _load_analysis(screen, current, protection, analyzer,
                                                          can_back=bool(history), on_scan_start=on_scan_start)
                     except AnalyzeError as exc:
-                        pending_notice = str(exc)
-                        if history:
+                        if refreshing:
+                            # 刷新失败后只显示失败证据，不继续把旧视图当成当前候选。
+                            analysis = SpaceAnalysis.failed_refresh(current, exc)
+                            action = "done"
+                        elif history:
+                            pending_notice = str(exc)
                             current, cursor = history.pop()
                             continue
-                        raise
+                        else:
+                            raise
                     if action == "quit":
                         return SpaceReviewResult((), False, False, True)
                     if action == "back":
                         current, cursor = history.pop()
                         continue
-                    cache.put(analysis, cursor)
+                    changes = cache.put(analysis, cursor, refresh=refreshing)
+                    if refreshing:
+                        message = "已刷新。按 V 查看本层全部变化。" if analysis.complete and not changes.unavailable else ""
+                if baseline and current == baseline.root and not view:
+                    message = ""
                 if pending_notice:
                     message, pending_notice = pending_notice, ""
                 entries = _visible_entries(analysis, top)
-                partial_paths = _partial_paths(analysis)
+                partial = partial_paths(analysis)
                 cursor = min(cursor, max(0, len(entries) - 1))
                 needs_analysis = False
             _draw_browser(screen, analysis, entries, cursor, selected, message,
-                          partial_paths=partial_paths, index=index)
+                          partial=partial, index=index, changes=changes, read_only=baseline is not None)
         elif mode in {"details", "review-issues"}:
             detail_offset = _draw_details(screen, detail_title, details, detail_offset,
                                           layout=detail_layout)
@@ -545,6 +590,11 @@ def _run_space_review(
         key = screen.getch()
         if key in {ord("q"), ord("Q")}:
             return SpaceReviewResult((), False, False, True)
+        if baseline and mode == "browse" and key in {
+            ord(" "), ord("a"), ord("A"), curses.KEY_DC, 330, ord("d"), ord("D")
+        }:
+            message = "快照对比仅供浏览，不能选择或清理。"
+            continue
         if mode in {"details", "review-issues"}:
             if key in {27, curses.KEY_LEFT, curses.KEY_BACKSPACE, 8, 127}:
                 mode = "confirm" if mode == "review-issues" else "browse"
@@ -552,6 +602,9 @@ def _run_space_review(
                 detail_offset += 1
             elif key == curses.KEY_UP:
                 detail_offset = max(0, detail_offset - 1)
+            elif key in (curses.KEY_NPAGE, curses.KEY_PPAGE):
+                step = max(1, screen.getmaxyx()[0] - 5)
+                detail_offset = max(0, detail_offset + (step if key == curses.KEY_NPAGE else -step))
             continue
         if key in {ord("e"), ord("E")} and (mode == "browse" or (mode == "confirm" and not complete)):
             # 汇总页可能包含其它目录的选择，展示本次复核的全部问题。
@@ -611,9 +664,11 @@ def _run_space_review(
                 else:
                     message = f"不是可进入的目录：{path}"
         elif key in {ord("r"), ord("R")}:
-            cache.discard(current)
             needs_analysis = force = True
-            message = "已刷新。"
+        elif key in {ord("v"), ord("V")} and changes is not None and not changes.unavailable:
+            details = changes.details(compact=screen.getmaxyx()[1] < 70)
+            detail_layout = _DetailLayout(details)
+            detail_title, detail_offset, mode = "Analyze · 本层变化（只读）", 0, "details"
         elif key == ord(" "):
             if entries:
                 item = entries[cursor].item
@@ -637,8 +692,12 @@ def _run_space_review(
             index.rebuild()
         elif key in {ord("i"), ord("I")} and entries:
             item = entries[cursor].item
-            details = [str(item.path), f"已分配：{human(item.size)}；风险：{item.safety}",
-                       "状态：" + (item.action_block_reason or "可选择；执行前仍需复核"), item.note]
+            details = [str(item.path), f"已分配：{size_label(item, partial)}；风险：{item.safety}"]
+            if changes is not None and not changes.unavailable:
+                change = changes.rows.get(item.path)
+                details.append("变化：" + (change.describe() if change else "0B"))
+            status = "快照对比仅供浏览" if baseline else "可选择；执行前仍需复核"
+            details.extend(["状态：" + (item.action_block_reason or status), item.note])
             detail_layout = _DetailLayout(details)
             detail_title, detail_offset, mode = "Analyze · 项目详情", 0, "details"
         elif key in {ord("o"), ord("O")} and entries:
@@ -676,7 +735,9 @@ def _run_space_review(
                     if root == current:
                         analysis = fresh
                         entries = _visible_entries(analysis, top)
-                        partial_paths = _partial_paths(analysis)
+                        partial = partial_paths(analysis)
+                        changes = None
+                        message = ""
                         cursor = min(cursor, max(0, len(entries) - 1))
                 for path in list(selected):
                     if origins[path] != root:
@@ -709,6 +770,7 @@ def review_space(
     protection: Predicate,
     top: int = 0,
     allow_execution: bool,
+    baseline: Baseline | None = None,
 ) -> SpaceReviewResult:
     started = False
 
@@ -725,6 +787,7 @@ def review_space(
                 top=top,
                 allow_execution=allow_execution,
                 on_scan_start=on_scan_start,
+                baseline=baseline,
             )
         )
     except (curses.error, OSError) as exc:
