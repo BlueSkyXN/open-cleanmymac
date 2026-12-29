@@ -29,12 +29,19 @@ class TuiAssetTests(unittest.TestCase):
                 )
 
         combined = "\n".join(first.values())
+        snapshot = first["tui-analyze-snapshot.svg"]
+        self.assertIn("对比快照", snapshot)
+        self.assertIn("24 小时 32 分钟", snapshot)
+        self.assertNotIn("Delete 汇总", snapshot)
         for expected in (
             "需逐项选择",
             "不可执行",
             "未指定 --yes",
             "显示最大 4/5 项",
             "云占位:12",
+            "V 变化明细",
+            "可比项净变化",
+            "未纳入净变化",
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, combined)

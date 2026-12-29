@@ -11,6 +11,10 @@ from typing import TextIO
 from .analyzer import AnalyzeError, SpaceAnalysis, analyze_path
 from .engine import Control, human
 from .predicates import Predicate
+from .space_changes import SpaceChanges, partial_paths, percent_label, size_label
+from .space_session import SpaceCache
+from .space_snapshots import Baseline
+from .terminal_ui import pad_cells, safe_text
 
 
 class RevealError(RuntimeError):
@@ -67,15 +71,20 @@ def _print_analysis(
     top: int,
     output: TextIO,
     error: TextIO,
+    changes: SpaceChanges | None = None,
 ) -> list:
-    entries = analysis.entries[:top] if top else analysis.entries
-    print(f"\n空间浏览：{analysis.root}", file=output)
+    entries = analysis.rows[:top] if top else analysis.rows
+    partial = partial_paths(analysis)
+    print(f"\n空间浏览：{safe_text(analysis.root)}", file=output)
     if analysis.volume_total is not None and analysis.volume_free is not None:
         print(
             f"卷空间：{human(analysis.volume_free)} 可用 / "
             f"{human(analysis.volume_total)} 总计",
             file=output,
         )
+    if changes is not None:
+        for line in changes.details():
+            print(safe_text(line), file=output)
     print("─" * 88, file=output)
     for index, entry in enumerate(entries, start=1):
         marker = "→" if _is_directory(entry.item.path) else " "
@@ -85,26 +94,26 @@ def _print_analysis(
             else ""
         )
         print(
-            f"{index:>3}. {human(entry.item.size):>10}  "
-            f"{entry.percent:6.1f}%  {marker} {entry.item.path}{cloud}",
+            f"{index:>3}. {pad_cells(size_label(entry.item, partial), 13, right=True)}  "
+            f"{percent_label(entry, partial)}  {marker} {safe_text(entry.item.path)}{cloud}",
             file=output,
         )
     print("─" * 88, file=output)
-    if len(entries) < len(analysis.entries):
+    if len(entries) < len(analysis.rows):
         print(
-            f"仅显示最大的 {len(entries)}/{len(analysis.entries)} 项；"
+            f"仅显示最大的 {len(entries)}/{len(analysis.rows)} 项；"
             "容量与百分比基于当前层级全部项目。",
             file=output,
         )
     print(
         "输入编号进入目录；`..` 返回；`o N` 在 Finder 中显示；"
-        "`r` 刷新；`q` 退出。",
+        "`r` 刷新对比；`q` 退出。",
         file=output,
     )
     for issue in analysis.issues:
         location = f" ({issue.path})" if issue.path is not None else ""
         print(
-            f"[{issue.code}] {issue.task}: {issue.message}{location}",
+            safe_text(f"[{issue.code}] {issue.task}: {issue.message}{location}"),
             file=error,
         )
     return entries
@@ -120,6 +129,7 @@ def run_space_browser(
     error: TextIO | None = None,
     analyzer: Callable[..., SpaceAnalysis] = analyze_path,
     revealer: Callable[[Path], None] = reveal_in_finder,
+    baseline: Baseline | None = None,
 ) -> int:
     """运行只读行式浏览器；所有写操作均不在该状态机内。"""
     output = output or sys.stdout
@@ -128,30 +138,40 @@ def run_space_browser(
     current = start.expanduser()
     history: list[Path] = []
     control = Control()
+    cache = SpaceCache(baseline=baseline)
+    refreshing = False
 
     while True:
+        refreshing = refreshing or cache.needs_refresh(current)
         try:
             analysis = analyzer(
                 current,
                 protection=protection,
                 control=control,
+                **({"include_empty": True} if analyzer is analyze_path else {}),
             )
         except AnalyzeError as exc:
-            print(str(exc), file=error)
-            if history:
-                current = history.pop()
-                continue
-            return 2
+            if refreshing:
+                analysis = SpaceAnalysis.failed_refresh(current, exc)
+            else:
+                print(str(exc), file=error)
+                if history:
+                    current = history.pop()
+                    continue
+                return 2
         except KeyboardInterrupt:
             control.cancel()
             print("\n已取消。", file=error)
             return 130
 
+        changes = cache.put(analysis, refresh=refreshing)
+        refreshing = False
         entries = _print_analysis(
             analysis,
             top=top,
             output=output,
             error=error,
+            changes=changes,
         )
         try:
             command = read("analyze> ").strip()
@@ -164,6 +184,7 @@ def run_space_browser(
         if lowered in {"q", "quit", "exit"}:
             return 0
         if lowered in {"", "r", "refresh"}:
+            refreshing = True
             continue
         if lowered in {"..", "up", "back"}:
             if history:

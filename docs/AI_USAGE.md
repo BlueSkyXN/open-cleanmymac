@@ -29,6 +29,8 @@ openclean large ~/Downloads --min-size 100MiB --top 50 --json
 `--domain project`，并指向现有的非 symlink 目录。上面的 `clean`、`purge` 和 `analyze`
 均为只读预览。
 
+如需分析此前保存的空间变化（未发布），可用 `analyze "$ROOT" --list-snapshots --json` 查编号，`--compare latest --json` 比较当前目录，或用 `--diff BEFORE AFTER --json` 离线比较。检查 `changes.available`、`skipped_count` 和各行的 `reason`。只有获准保存本机计量时才使用 `--save-snapshot --yes`，该授权只适用于保存和轮换历史。普通扫描不保存快照。详见[快照契约](../implementation/README.md#跨会话空间快照)。
+
 用户允许参考本地活动时，才在 `purge` 或项目扫描上加 `--activity-guard codex|claude|both`。
 先确认选用哪类[元数据](../implementation/README.md#项目活动保护)。查看 `project_review`：
 `protected` 和 `unavailable` 保留，`unknown` 不等于“长期没用”。后续预览和执行都要重复相同

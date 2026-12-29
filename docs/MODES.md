@@ -20,6 +20,8 @@ TUI；TTY 只表示终端能力，不推断调用者是人还是程序（自动�
 | `openclean analyze PATH --json` | 始终机器输出，即使连接 PTY | 已有 |
 | `openclean {clean,purge,analyze} ... --interactive` | 显式全屏 TUI | 可用 |
 | `openclean analyze PATH --line-interactive` | 行式只读导航 | 已有，保持其只读限制 |
+| `openclean analyze PATH --compare ID` | 明确选择本机快照，与当前扫描对比；可用全屏、行式、文本或 JSON | 未发布，只读，不进入清理审阅 |
+| `openclean analyze PATH --save-snapshot --yes`、`--list-snapshots`、`--diff BEFORE AFTER` | 显式一次性操作，即使在 TTY 也只输出文本或 JSON | 未发布，拒绝交互模式和清理选择，只有保存可写本机历史 |
 
 `--interactive` 需要 stdin 与 stdout 同时连接终端，缺失时在扫描前报
 `interactive_requires_terminal`（exit 2）。显式 `--interactive` 失败（例如终端不支持
@@ -62,6 +64,8 @@ curses）不会静默改走其他模式；自动 TTY 判断失败时才保留文
 重定向流不输出颜色、清屏或按键提示；人工文本不因窗口宽度截断真实路径。退出码保持
 `0` 完成 / `1` 不完整或不可用 / `2` 参数与规则错误 / `130` SIGINT。TUI 中 `Q` 是
 人工放弃审阅（exit 0），不是机器可依赖的成功扫描信号；程序化取消使用进程信号。
+
+保存 Analyze 快照时，退出码 130 可能发生在历史文件替换之后。`snapshot_sync_interrupted` 表示目录同步未确认，`snapshot_report_interrupted` 表示保存已完成、生成报告时中断。两者都保留本次 `snapshot.snapshot_id`，可用 `--list-snapshots` 核对，详见[快照保存结果](../implementation/README.md#跨会话空间快照)。
 
 “已暂停”需要所有活跃工作线程到达暂停点；任一线程仍在系统调用中时维持“暂停已请求”。
 Analyze 只显示活跃 worker 实际访问的路径，排队任务不计为并行工作。扫描开始后的终端错误

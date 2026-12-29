@@ -27,6 +27,8 @@ ASSET_NAMES = (
     "tui-clean-review.svg",
     "tui-clean-confirm.svg",
     "tui-analyze.svg",
+    "tui-analyze-changes.svg",
+    "tui-analyze-snapshot.svg",
     "tui-analyze-loading.svg",
     "cli-scan.svg",
     "tui-clean-review-light.svg",
@@ -322,10 +324,13 @@ def _render_analyze_loading() -> str:
                 description="合成扫描进度；未知总量不显示精确百分比，Q 可取消。")
 
 
-def _render_analyze() -> str:
+def _render_analyze(*, details=False, snapshot=False) -> str:
+    from dataclasses import replace
+
     from openclean.analyzer import SpaceAnalysis, SpaceEntry
-    from openclean.models import Item
-    from openclean.space_tui import _draw_browser
+    from openclean.models import FileIdentity, Item, ScanIssue
+    from openclean.space_changes import compare_space
+    from openclean.space_tui import _draw_browser, _draw_details
 
     root = Path("/tmp/openclean-demo/space")
     items = (
@@ -333,21 +338,24 @@ def _render_analyze() -> str:
             path=root / "Projects",
             size=31_000_000_000,
             category="空间占用",
-            safety="confirm",
+            safety="critical",
             domain="analyze",
         ),
         Item(
             path=root / "Caches",
             size=13_500_000_000,
             category="空间占用",
-            safety="confirm",
+            safety="critical",
             domain="analyze",
         ),
         Item(
             path=root / "Archives",
             size=7_800_000_000,
             category="空间占用",
-            safety="confirm",
+            safety="critical",
+            actionable=False,
+            excluded_paths=1,
+            action_block_reason="部分目录无法读取",
             domain="analyze",
         ),
         Item(
@@ -363,12 +371,15 @@ def _render_analyze() -> str:
         ),
         Item(
             path=root / "Logs",
-            size=1_200_000_000,
+            size=0,
             category="空间占用",
-            safety="confirm",
+            safety="critical",
+            actionable=False,
+            action_block_reason="零占用项仅供浏览",
             domain="analyze",
         ),
     )
+    items = tuple(replace(item, identity=FileIdentity(1, i, 501)) for i, item in enumerate(items, 2))
     total = sum(item.size for item in items)
     entries = [
         SpaceEntry(item=item, percent=(item.size / total * 100 if total else 0))
@@ -376,14 +387,31 @@ def _render_analyze() -> str:
     ]
     analysis = SpaceAnalysis(
         root=root,
-        entries=entries,
+        root_identity=(1, 1, 501, 0),
+        entries=entries[:-1],
+        browse_entries=entries,
+        issues=[ScanIssue("permission_denied", "无法读取部分归档", "analyze", root / "Archives/Private")],
         volume_total=1_000_000_000_000,
         volume_free=420_000_000_000,
         local_snapshots_checked=False,
     )
-    selected = {items[1].path: items[1]}
+    gib = 1024 ** 3
+    old_sizes = (items[0].size - 4 * gib, items[1].size + gib, 8_000_000_000, 0, 3 * gib // 2)
+    previous = SpaceAnalysis(
+        root=root, root_identity=analysis.root_identity, volume_free=422_000_000_000,
+        entries=[SpaceEntry(replace(item, size=size, excluded_paths=0), 0)
+                 for item, size in zip(items, old_sizes, strict=True)],
+    )
+    changes = compare_space(previous, analysis, elapsed=(86400 if snapshot else 0) + 32 * 60)
+    if snapshot:
+        changes.baseline_label = "对比快照 63acdf8a02b1 · 2026-12-08 09:15"
+    selected = {} if snapshot else {items[1].path: items[1]}
     directories = {items[0].path, items[1].path, items[2].path}
     screen = GridScreen()
+    if details:
+        _draw_details(screen, "Analyze · 本层变化（只读）", changes.details(), 0)
+        return _svg(screen, title="Analyze TUI · 本层变化",
+                    description="按增长和减少分别排序，列出未参与比较的项目和卷可用空间变化。")
     with mock.patch(
         "openclean.space_tui._is_directory",
         side_effect=lambda path: path in directories,
@@ -392,13 +420,15 @@ def _render_analyze() -> str:
             screen,
             analysis,
             entries[:4],
-            cursor=1,
+            cursor=0 if snapshot else 1,
             selected=selected,
-            message="纯浏览不会修改文件；当前画面只使用固定合成数据。",
+            message="",
+            changes=changes,
+            read_only=snapshot,
         )
     return _svg(
         screen,
-        title="Analyze TUI · 空间浏览",
+        title="Analyze TUI · 快照对比" if snapshot else "Analyze TUI · 空间浏览",
         description=(
             "生产 Analyze TUI 绘制逻辑使用固定合成目录生成的空间浏览画面。"
         ),
@@ -452,6 +482,8 @@ def render_assets() -> dict[str, str]:
             "tui-clean-review.svg": _render_clean_review(),
             "tui-clean-confirm.svg": _render_clean_confirmation(),
             "tui-analyze.svg": _render_analyze(),
+            "tui-analyze-changes.svg": _render_analyze(details=True),
+            "tui-analyze-snapshot.svg": _render_analyze(snapshot=True),
             "tui-analyze-loading.svg": _render_analyze_loading(),
             "cli-scan.svg": _render_cli_scan(),
             "tui-clean-review-light.svg": _render_clean_review("light"),

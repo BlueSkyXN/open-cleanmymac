@@ -74,6 +74,8 @@ Desktop 应用卸载、恶意软件扫描等有意不进入本 CLI 对齐范围�
 | Trash 审阅与清空 | `clean trash` | `available` | confirm，内容永久删除，根目录保留。全分类批选跳过，禁止与移动混选 |
 | 项目产物清理 | `purge [path]` | `available` | 按工具标记和内容保护分级，普通项移到同卷 Trash，见[批选条件](../implementation/README.md#缓存保护与-purge) |
 | 空间分析 | `analyze [path]` | `available` | 后台计量/暂停/取消、菜单范围选择、会话缓存、I 详情/E 问题、三态选择标记（`[ ]/[x]/[-]/随上级`）与全局/当前范围两层汇总、提交前复核；一级候选不跨文件系统，critical 精确选择；发行边界见 CHANGELOG |
+| 空间变化（未发布） | Analyze 全屏 `R` 刷新、`V` 明细，行式 `r` | `read-only` | 同目录会话内比较已分配容量，单列卷可用空间变化、部分计量与未比较原因。见[实现说明](../implementation/README.md#同一会话内的空间变化)和 `test_analyze_changes.py` |
+| 本机计量快照（未发布） | `analyze PATH --save-snapshot --yes`、`--compare ID`、`--list-snapshots`、`--diff BEFORE AFTER` | `available` | 显式保存，支持跨次对比和离线比较。无常驻监控、进程写入归因或新增清理动作。见[快照契约](../implementation/README.md#跨会话空间快照)和 `test_analyze_snapshots.py` |
 | 精确参数选择 | `clean/purge --select` | `available` | 从空选择集开始；tier flag 只作风险 gate；拒绝 `--select + --all` |
 | 文本/JSON/TUI 输出 | 全局 | `available` | 默认 JSON 保留精确路径；`--redact-paths` 生成不可 replay 的单文档 opaque refs；`--interactive` 显式进入 TUI，模式冲突在扫描前拒绝 |
 | 用户 ignore | `ignore list / add / remove` | `available` | 写入用户 `0600` JSON；不内置私有规则 |
