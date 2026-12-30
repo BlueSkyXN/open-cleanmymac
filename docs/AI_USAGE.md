@@ -31,6 +31,8 @@ openclean large ~/Downloads --min-size 100MiB --top 50 --json
 
 如需分析此前保存的空间变化（未发布），可用 `analyze "$ROOT" --list-snapshots --json` 查编号，`--compare latest --json` 比较当前目录，或用 `--diff BEFORE AFTER --json` 离线比较。检查 `changes.available`、`skipped_count` 和各行的 `reason`。只有获准保存本机计量时才使用 `--save-snapshot --yes`，该授权只适用于保存和轮换历史。普通扫描不保存快照。详见[快照契约](../implementation/README.md#跨会话空间快照)。
 
+`--diff` 两端指向同一份快照时应报告样本不足。单份 JSON 摘要不含跳过项数，不能仅凭 `entry_count=0` 和 `allocated_bytes=0` 判空。比较结果有未比较项时，注明可比项小计和未比较项数；`net_bytes=null` 表示净变化未知。
+
 用户允许参考本地活动时，才在 `purge` 或项目扫描上加 `--activity-guard codex|claude|both`。
 先确认选用哪类[元数据](../implementation/README.md#项目活动保护)。查看 `project_review`：
 `protected` 和 `unavailable` 保留，`unknown` 不等于“长期没用”。后续预览和执行都要重复相同

@@ -124,6 +124,39 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(self.invoke("--compare", initial["snapshot"]["snapshot_id"])["changes"]["net_bytes"], expected)
         self.assertFalse((self.home / ".Trash").exists())
 
+    def test_diff_requires_distinct_snapshots_after_resolving_latest(self):
+        observed = 1_750_000_000_000_000_000
+        with mock.patch("time.time_ns", return_value=observed):
+            first = self.save()["snapshot"]
+        key = first["snapshot_id"]
+        prior = (self.file.read_bytes(), self.file.stat().st_mtime_ns)
+        with mock.patch("openclean.cli.analyze_path") as scan:
+            for pair in ((key, key), (key, "latest"), ("latest", key), ("latest", "latest")):
+                with self.subTest(pair=pair):
+                    result = self.report("--diff", *pair, "--redact-paths", status=1)
+                    self.assertFalse(result["complete"])
+                    self.assertFalse(result["saved"])
+                    self.assertEqual(result["baseline"], result["snapshot"])
+                    self.assertFalse(result["changes"]["available"])
+                    self.assertIn("同一份快照", result["changes"]["reason"])
+                    self.assertNotIn("net_bytes", result["changes"])
+            status, text, err = self.cli("--diff", key, "latest")
+            self.assertEqual((status, err), (1, ""))
+            self.assertNotIn("本层未发现变化", text)
+            scan.assert_not_called()
+        self.assertEqual((self.file.read_bytes(), self.file.stat().st_mtime_ns), prior)
+
+        # 两次独立计量的时间可以显示在同一秒，且容量相同。
+        with mock.patch("time.time_ns", return_value=observed + 1_000_000):
+            second = self.save()["snapshot"]
+        self.assertNotEqual(key, second["snapshot_id"])
+        self.assertEqual(first["observed_at"], second["observed_at"])
+        self.report("--diff", key, key, status=1)
+        self.report("--diff", second["snapshot_id"], "latest", status=1)
+        changes = self.report("--diff", key, "latest")["changes"]
+        self.assertTrue(changes["available"])
+        self.assertEqual((changes["elapsed_seconds"], changes["net_bytes"]), (0.001, 0))
+
     def test_offline_diff_and_list_survive_moved_root_without_rules_or_traversal(self):
         one = self.save()["snapshot"]
         self.target.rename(self.home / "elsewhere")
@@ -244,6 +277,63 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(sum("硬链接" in row["reason"] for row in rows), 2)
         self.assertIn("项目曾被跳过", {row["reason"] for row in rows})
 
+    def test_fully_skipped_comparison_is_unknown_but_empty_is_zero(self):
+        ignore = ("--ignore", self.target.name)
+        first = self.save(*ignore)["snapshot"]["snapshot_id"]
+        self.target.write_bytes(b"x" * 65536)
+        saved = self.save(*ignore)
+        diff = self.report("--diff", first, "latest")
+        live = self.report("--compare", first, *ignore)
+        for report in (saved, diff, live):
+            changes = report["changes"]
+            self.assertEqual((changes["comparable_count"], changes["skipped_count"]), (0, 1))
+            self.assertIsNone(changes["net_bytes"])
+            self.assertEqual(changes["rows"], [])
+            self.assertNotIn(self.target.name, json.dumps(report))
+        text = self.cli("--diff", first, "latest")[1]
+        self.assertIn("净变化 未知", text)
+        self.assertNotIn("本层未发现变化", text)
+        self.assertNotIn(self.target.name, text)
+        empty = self.home / "empty"
+        empty.mkdir()
+        self.save(*ignore, root=empty)
+        changes = self.save(*ignore, root=empty)["changes"]
+        self.assertEqual((changes["skipped_count"], changes["net_bytes"]), (0, 0))
+
+    def test_direct_file_and_nested_hardlinks_match_in_both_directions(self):
+        left, right = self.root / "left", self.root / "right"
+        left.mkdir()
+        right.mkdir()
+        self.target.write_bytes(b"x" * 65536)
+        initial = self.save()["snapshot"]
+        nested = self.target.rename(left / "shared")
+        with tempfile.TemporaryDirectory(dir=right) as aliases:
+            os.link(nested, Path(aliases) / "alias")
+            live = self.report("--compare", "latest")
+            second = self.save()
+            self.assertEqual(initial["allocated_bytes"], second["snapshot"]["allocated_bytes"])
+            diff = self.report("--diff", initial["snapshot_id"], "latest")
+            for report in (live, second, diff):
+                changes = report["changes"]
+                self.assertEqual((changes["comparable_count"], changes["skipped_count"]), (0, 3))
+                self.assertIsNone(changes["net_bytes"])
+                self.assertEqual({Path(r["path"]) for r in changes["rows"]}, {self.target, left, right})
+                self.assertTrue(all("硬链接" in r["reason"] for r in changes["rows"]))
+
+            nested.write_bytes(b"x" * 131072)
+            grown = self.save()
+            growth = grown["snapshot"]["allocated_bytes"] - initial["allocated_bytes"]
+            self.assertGreater(growth, 0)
+            self.assertEqual(grown["changes"]["net_bytes"], growth)
+            nested.rename(self.target)
+
+        # 恢复为一级单链接后，只计独立新增的兄弟项。
+        peer = self.root / "independent"
+        peer.write_bytes(b"y" * 16384)
+        returned = self.report("--compare", "latest")["changes"]
+        self.assertEqual(returned["skipped_count"], 3)
+        self.assertEqual(returned["net_bytes"], peer.stat().st_blocks * 512)
+
     def test_in_scope_state_files_do_not_cause_false_growth(self):
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state")}):
             self.save()
@@ -289,6 +379,35 @@ class SnapshotTests(unittest.TestCase):
         alias = directory.with_name("ANALYZE")
         self.assertFalse(protection.should_ignore(FileFacts(alias, other.lstat())))
         self.assertTrue(protection.should_ignore(FileFacts(alias, directory.lstat())))
+
+    def test_snapshot_labels_distinguish_unmeasured_from_empty_and_measured_zero(self):
+        cases = (
+            ("empty", {}, "0 项 · 已测 0B"),
+            ("zero", {"zero": 0}, "1 项 · 已测 0B"),
+            ("ignored", {"skip": 8192}, "无实测项 · 跳过 1 项"),
+            ("cloud", {"cloud": None}, "1 项 · 未测"),
+            ("cloud-zero", {"cloud": None, "zero": 0}, "2 项 · 已测 0B · 未测 1 项"),
+            ("cloud-data", {"cloud": None, "data": 16384}, "2 项 · 已测 16.0KB · 未测 1 项"),
+            ("partial", {"sub/cloud": None, "sub/data": 16384}, "1 项 · 已测 16.0KB · 部分计量 1 项"),
+            ("ignored-zero", {"skip": 8192, "zero": 0}, "1 项 · 已测 0B · 跳过 1 项"),
+        )
+        for case, files, label in cases:
+            with self.subTest(case=case):
+                root = self.home / case
+                root.mkdir()
+                for name, size in files.items():
+                    path = root / name
+                    path.parent.mkdir(exist_ok=True)
+                    if size is None:
+                        # 用临时稀疏文件触发零分配块判定，不接触云服务。
+                        with path.open("xb") as stream:
+                            stream.truncate(1024 * 1024)
+                    else:
+                        path.write_bytes(b"x" * size)
+                for args in (("--save-snapshot", "--yes", "--ignore", "skip"), ("--list-snapshots",)):
+                    status, text, err = self.cli(*args, root=root)
+                    self.assertEqual((status, err), (0, ""))
+                    self.assertTrue(text.splitlines()[1].endswith(label), text)
 
     def test_saved_cloud_placeholder_remains_unknown_but_empty_file_is_zero(self):
         empty = self.root / "empty"

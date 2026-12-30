@@ -199,7 +199,12 @@ def _draw_browser(
     if comparing:
         summary = changes.summary
         if cell_width(title + "   " + summary) > width - 2:
-            summary = f"变化 {changes.net_label}" + (f" · 跳过 {changes.skipped} 项" if changes.skipped else "")
+            if changes.skipped:
+                summary = f"可比项小计 {changes.net_label} · 跳过 {changes.skipped} 项"
+                if cell_width(title + "   " + summary) > width - 2:
+                    title = title.removeprefix("Analyze · ")
+            else:
+                summary = f"变化 {changes.net_label}"
         title += "   " + summary
     _safe_add(screen, 0, 1, title, width, "title")
     _safe_add(screen, 1, 1, clip_cells(analysis.root, width - 3, tail=True), width, "muted")
