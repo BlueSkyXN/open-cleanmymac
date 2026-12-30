@@ -51,7 +51,8 @@ _PATH_REF_CONTINUATION_PATTERN = re.compile(r"path:\d{4,}(?=[^\d\s])")
 
 def _canonical_absolute_path(value: str) -> str | None:
     candidate = value
-    if "=" in candidate:
+    # 先识别完整路径。文件名里的等号（如 a=~）不是 --option=PATH 的分隔符。
+    if "=" in candidate and not candidate.startswith(("/", "~")):
         _, possible_path = candidate.split("=", 1)
         if possible_path.startswith(("/", "~")):
             candidate = possible_path

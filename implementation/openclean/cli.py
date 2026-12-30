@@ -1366,9 +1366,27 @@ def _print_large_report(result, args: argparse.Namespace) -> None:
 
 def _snapshot_label(snapshot: Snapshot) -> str:
     summary = snapshot.summary()
-    partial = f" · 部分计量 {summary['partial_count']} 项" if summary["partial_count"] else ""
-    return (f"{snapshot.snapshot_id} · {snapshot.observed_at} · {summary['entry_count']} 项"
-            f" · 已测 {human(summary['allocated_bytes'])}{partial}")
+    count = summary["entry_count"]
+    skipped = len(snapshot.reading.omitted)
+    parts = [summary["snapshot_id"], summary["observed_at"]]
+    if not count and skipped:
+        parts.append("无实测项")
+    else:
+        # 未测行也计入 partial_count。其余部分计量行仍有实测值，零字节也有效。
+        unknown = sum(row.size is None for row in snapshot.reading.rows.values())
+        partial = summary["partial_count"] - unknown
+        parts.append(f"{count} 项")
+        if unknown and unknown == count:
+            parts.append("未测")
+        else:
+            parts.append(f"已测 {human(summary['allocated_bytes'])}")
+            if unknown:
+                parts.append(f"未测 {unknown} 项")
+        if partial:
+            parts.append(f"部分计量 {partial} 项")
+    if skipped:
+        parts.append(f"跳过 {skipped} 项")
+    return " · ".join(parts)
 
 
 def _snapshot_report(
@@ -1434,8 +1452,11 @@ def _snapshot_command(args, mode: str) -> int:
         records = store.load()
         if args.diff:
             before, after = (store.resolve(records, key) for key in args.diff)
-            return _snapshot_report(args, store, "snapshot-diff", before=before, after=after,
-                                    changes=before.compare(store.root, after))
+            if before.snapshot_id == after.snapshot_id:
+                changes = SpaceChanges("两端指向同一份快照，无法比较。至少需要两份快照，请用 --list-snapshots 核对编号。")
+            else:
+                changes = before.compare(store.root, after)
+            return _snapshot_report(args, store, "snapshot-diff", before=before, after=after, changes=changes)
         if args.json:
             _print_json({"command": "analyze", "mode": "snapshot-list", "root": str(store.root),
                          "complete": True, "reclaimable_bytes": 0,
@@ -2118,7 +2139,7 @@ def main(argv: list[str] | None = None, *, menu_preview: bool = False) -> int:
                          help="配合 --yes 保存本层计量并对比上次快照，每目录保留最近 8 份、合计最多 16 MiB")
     history.add_argument("--compare", metavar="ID", help="只读对比当前目录与已存快照，latest 表示最近一次")
     history.add_argument("--list-snapshots", action="store_true", help="列出该目录的本机快照，不扫描目录")
-    history.add_argument("--diff", nargs=2, metavar=("BEFORE", "AFTER"), help="只读比较两份快照，不扫描目录")
+    history.add_argument("--diff", nargs=2, metavar=("BEFORE", "AFTER"), help="只读比较两份不同的快照，不扫描目录")
     analyze_mode = analyze.add_mutually_exclusive_group()
     analyze_mode.add_argument(
         "--interactive",

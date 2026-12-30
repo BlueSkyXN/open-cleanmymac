@@ -145,6 +145,21 @@ class AnalyzeChangesTests(unittest.TestCase):
         changes = compare_space(old, new, 4)
         self.assertEqual((changes.decrease, changes.skipped, changes.net_label), (0, 2, "+6B"))
 
+    def test_omitted_names_count_once_with_or_without_visible_rows(self):
+        before = self.page(visible=0)
+        before.skipped_names.update({"hidden", "once"})
+        after = self.page(visible=256, once=64)
+        after.skipped_names.update({"hidden", "new"})
+        for old, new, net in ((before, after, 256), (after, before, -256)):
+            change = compare_space(old, new, 5)
+            self.assertEqual((change.comparable, change.skipped, change.net), (1, 3, net))
+            self.assertIsNone(change.rows[self.root / "once"].delta)
+            details = "\n".join(change.details())
+            self.assertIn("2 项仅有跳过记录", details)
+            self.assertIn("上次 → 本次", details)
+            self.assertNotIn("hidden", details)
+        self.assertEqual(compare_space(before, before, 1).net, 0)
+
     def test_top_level_replaced_by_symlink_is_not_a_disappearance(self):
         target = self.root / "original"
         target.write_bytes(b"inside")
@@ -377,6 +392,30 @@ class AnalyzeChangesTests(unittest.TestCase):
         self.assertFalse(result.execution_confirmed)
         self.assertEqual(target.stat().st_size, 65536)
         self.assertFalse((self.home / ".Trash").exists())
+
+    def test_untracked_nested_single_link_only_allows_a_comparable_subtotal(self):
+        (self.root / "pip").mkdir()
+        nested = self.root / "pip/input"
+        nested.write_bytes(b"x" * 65536)
+        old = self.scan()
+        first = nested.rename(self.root / "first")
+        os.link(first, self.root / "second")
+        peer = self.root / "peer"
+        peer.write_bytes(b"y" * 16384)
+        new = self.scan()
+        # 旧计量不含 input 的身份，不能按容量猜测后来的硬链接来自哪个子目录。
+        self.assertEqual(new.total - old.total, 16384)
+        change = compare_space(old, new, 31)
+        self.assertEqual((change.net, change.skipped), (-49152, 2))
+        self.assertEqual(change.rows[peer].delta, 16384)
+        self.assertIn("不能据此判断整个目录的增减", "\n".join(change.details()))
+        screen = GridScreen(width=48, height=14)
+        with mock.patch("openclean.space_tui._is_directory", return_value=False):
+            _draw_browser(screen, new, new.entries, 0, {}, "", changes=change)
+        title = screen.plain_text().splitlines()[0]
+        self.assertIn("可比项", title)
+        self.assertIn("-48.0KB", title)
+        self.assertIn("跳过 2 项", title)
 
     def test_narrow_layout_preserves_controls(self):
         old, new = self.page(项目=1024), self.page(项目=4096)

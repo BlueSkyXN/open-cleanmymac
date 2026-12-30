@@ -210,14 +210,22 @@ class SpaceChanges:
         if self.unavailable:
             return lines
         if self.comparable:
-            lines.append(f"已分配空间增加 {human(self.growth)}，减少 {human(self.decrease)}")
+            label = "可比项" if self.skipped else "已分配空间"
+            note = "。未比较项不计入小计，不能据此判断整个目录的增减。" if self.skipped else ""
+            lines.append(f"{label}增加 {human(self.growth)}，减少 {human(self.decrease)}{note}")
         if self.free_delta is not None:
             lines.append(f"卷可用空间变化 {signed_size(self.free_delta)}（含同期其它活动）")
         lines.append("移走或改名也会使路径消失，减少量不表示释放量。")
+        named_skips = sum(bool(change.reason) for change in self.rows.values()) if self.skipped else 0
+        if self.skipped > named_skips:
+            lines.append(f"{self.skipped - named_skips} 项仅有跳过记录，无法判断其容量变化。")
         if not self.rows:
-            lines.append("本层未发现变化。")
+            if not self.skipped:
+                lines.append("本层未发现变化。")
+            elif self.comparable:
+                lines.append("可比项未发现变化。")
             return lines
-        if len(self.rows) > self.skipped and not compact:
+        if len(self.rows) > named_skips and not compact:
             lines.extend(["", "      变化        上次 → 本次        名称"])
         in_skipped = False
         for path, change in self.ordered_rows():
@@ -258,11 +266,14 @@ def compare_readings(root: Path, before: Reading, after: Reading, elapsed: float
 
     old_ids = {item.identity for item in old.values()}
     new_ids = {item.identity for item in new.values()}
-    result = SpaceChanges(elapsed=elapsed)
+    # 两端都没有计量行的项目只留下名称摘要。先按摘要并集计数，
+    # 另一端有同名行时仍展示原因，但不能再计一次。
+    result = SpaceChanges(elapsed=elapsed, skipped=len(omitted))
     if before.volume_free is not None and after.volume_free is not None:
         result.free_delta = after.volume_free - before.volume_free
     for name in old.keys() | new.keys():
         left, right = old.get(name), new.get(name)
+        was_omitted = bool(omitted) and name_digest(name) in omitted
         coverage = {row.coverage for row in (left, right) if row}
         reason = ""
         if "mount" in coverage:
@@ -274,7 +285,7 @@ def compare_readings(root: Path, before: Reading, after: Reading, elapsed: float
             later = right and right.coverage == "partial"
             side = "两次" if earlier and later else "上次" if earlier else "本次"
             reason = f"{side}未能完整计量"
-        elif omitted and name_digest(name) in omitted:
+        elif was_omitted:
             reason = "项目曾被跳过"
         elif "untracked" in coverage:
             reason = "硬链接数量超出比较上限"
@@ -286,14 +297,19 @@ def compare_readings(root: Path, before: Reading, after: Reading, elapsed: float
             reason = "同名项目已替换"
         elif not left or not right:
             identity = (left or right).identity
+            opposite = before if right else after
             if identity is None or identity.device != before.root_identity[0]:
                 reason = "无法核实同卷范围"
             elif identity in (old_ids if right else new_ids):
                 reason = "可能移走或改名"
+            elif f"{identity.device}:{identity.inode}" in opposite.links:
+                # 一级单链接文件移入子目录后，另一端的硬链接表只列所属目录名。
+                reason = "硬链接归属可能变化"
         change = Change(left.size if left else None, right.size if right else None, reason)
         delta = change.delta
         if delta is None:
-            result.skipped += 1
+            if not was_omitted:
+                result.skipped += 1
         else:
             result.comparable += 1
             result.growth += max(0, delta)

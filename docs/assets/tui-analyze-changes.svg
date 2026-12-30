@@ -6,7 +6,7 @@
  Analyze · 本层变化（只读）
 
  可比项净变化 +1.5GB · 未比较 2 项 · 间隔 32 分钟
- 已分配空间增加 4.0GB，减少 2.5GB
+ 可比项增加 4.0GB，减少 2.5GB。未比较项不计入小计，不能据此判断整个目录的增减。
  卷可用空间变化 -1.9GB（含同期其它活动）
  移走或改名也会使路径消失，减少量不表示释放量。
 
@@ -76,26 +76,49 @@
     <text x="454" y="119" fill="#c9d1d9">2</text>
     <text x="474" y="119" fill="#c9d1d9">分</text>
     <text x="494" y="119" fill="#c9d1d9">钟</text>
-    <text x="34" y="141" fill="#c9d1d9">已</text>
-    <text x="54" y="141" fill="#c9d1d9">分</text>
-    <text x="74" y="141" fill="#c9d1d9">配</text>
-    <text x="94" y="141" fill="#c9d1d9">空</text>
-    <text x="114" y="141" fill="#c9d1d9">间</text>
-    <text x="134" y="141" fill="#c9d1d9">增</text>
-    <text x="154" y="141" fill="#c9d1d9">加</text>
-    <text x="184" y="141" fill="#c9d1d9">4</text>
-    <text x="194" y="141" fill="#c9d1d9">.</text>
-    <text x="204" y="141" fill="#c9d1d9">0</text>
-    <text x="214" y="141" fill="#c9d1d9">G</text>
-    <text x="224" y="141" fill="#c9d1d9">B</text>
-    <text x="234" y="141" fill="#c9d1d9">，</text>
-    <text x="254" y="141" fill="#c9d1d9">减</text>
-    <text x="274" y="141" fill="#c9d1d9">少</text>
-    <text x="304" y="141" fill="#c9d1d9">2</text>
-    <text x="314" y="141" fill="#c9d1d9">.</text>
-    <text x="324" y="141" fill="#c9d1d9">5</text>
-    <text x="334" y="141" fill="#c9d1d9">G</text>
-    <text x="344" y="141" fill="#c9d1d9">B</text>
+    <text x="34" y="141" fill="#c9d1d9">可</text>
+    <text x="54" y="141" fill="#c9d1d9">比</text>
+    <text x="74" y="141" fill="#c9d1d9">项</text>
+    <text x="94" y="141" fill="#c9d1d9">增</text>
+    <text x="114" y="141" fill="#c9d1d9">加</text>
+    <text x="144" y="141" fill="#c9d1d9">4</text>
+    <text x="154" y="141" fill="#c9d1d9">.</text>
+    <text x="164" y="141" fill="#c9d1d9">0</text>
+    <text x="174" y="141" fill="#c9d1d9">G</text>
+    <text x="184" y="141" fill="#c9d1d9">B</text>
+    <text x="194" y="141" fill="#c9d1d9">，</text>
+    <text x="214" y="141" fill="#c9d1d9">减</text>
+    <text x="234" y="141" fill="#c9d1d9">少</text>
+    <text x="264" y="141" fill="#c9d1d9">2</text>
+    <text x="274" y="141" fill="#c9d1d9">.</text>
+    <text x="284" y="141" fill="#c9d1d9">5</text>
+    <text x="294" y="141" fill="#c9d1d9">G</text>
+    <text x="304" y="141" fill="#c9d1d9">B</text>
+    <text x="314" y="141" fill="#c9d1d9">。</text>
+    <text x="334" y="141" fill="#c9d1d9">未</text>
+    <text x="354" y="141" fill="#c9d1d9">比</text>
+    <text x="374" y="141" fill="#c9d1d9">较</text>
+    <text x="394" y="141" fill="#c9d1d9">项</text>
+    <text x="414" y="141" fill="#c9d1d9">不</text>
+    <text x="434" y="141" fill="#c9d1d9">计</text>
+    <text x="454" y="141" fill="#c9d1d9">入</text>
+    <text x="474" y="141" fill="#c9d1d9">小</text>
+    <text x="494" y="141" fill="#c9d1d9">计</text>
+    <text x="514" y="141" fill="#c9d1d9">，</text>
+    <text x="534" y="141" fill="#c9d1d9">不</text>
+    <text x="554" y="141" fill="#c9d1d9">能</text>
+    <text x="574" y="141" fill="#c9d1d9">据</text>
+    <text x="594" y="141" fill="#c9d1d9">此</text>
+    <text x="614" y="141" fill="#c9d1d9">判</text>
+    <text x="634" y="141" fill="#c9d1d9">断</text>
+    <text x="654" y="141" fill="#c9d1d9">整</text>
+    <text x="674" y="141" fill="#c9d1d9">个</text>
+    <text x="694" y="141" fill="#c9d1d9">目</text>
+    <text x="714" y="141" fill="#c9d1d9">录</text>
+    <text x="734" y="141" fill="#c9d1d9">的</text>
+    <text x="754" y="141" fill="#c9d1d9">增</text>
+    <text x="774" y="141" fill="#c9d1d9">减</text>
+    <text x="794" y="141" fill="#c9d1d9">。</text>
     <text x="34" y="163" fill="#c9d1d9">卷</text>
     <text x="54" y="163" fill="#c9d1d9">可</text>
     <text x="74" y="163" fill="#c9d1d9">用</text>

@@ -16,6 +16,33 @@ from openclean.scanpoints import DOMAINS, ScanPoint
 
 
 class JsonPathRedactionTests(unittest.TestCase):
+    def test_literal_equals_paths_keep_their_aliases_and_option_values(self) -> None:
+        from openclean.redaction import redact_json_payload
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}):
+            home = Path(tmp)
+            first, second = str(home / "a=~"), str(home / "b=~")
+            options = (f"--rules={first}", "--ignore=~/b=~")
+            paths = [
+                first, second, str(home / "one=/child"), str(home / "two=/child"),
+                str(home / "with space"), str(home / "with space "),
+            ]
+            ordinary = ["", "  ", "plain=value", "Code Helper", "./child", "../child", "--rules=relative"]
+            result = redact_json_payload({
+                "home": tmp, "paths": paths, "note": " ".join(options),
+                "nested": {"paths": ["~/a=~", f"{home}/./b=~"]},
+                "running_process_markers": ordinary,
+            }, path_seeds=options)
+            refs = result["paths"]
+            self.assertEqual(len(set(refs)), len(paths))
+            for ref in refs:
+                self.assertRegex(ref, r"^path:\d{4,}$")
+            self.assertNotIn(result["home"], refs)
+            self.assertEqual(result["nested"]["paths"], refs[:2])
+            self.assertEqual(result["note"], " ".join(refs[:2]))
+            self.assertEqual(result["running_process_markers"], ordinary)
+            self.assertNotIn(tmp, json.dumps(result))
+
     def test_image_format_descriptions_redact_unknown_and_partial_paths(self) -> None:
         from openclean.redaction import redact_json_payload
 

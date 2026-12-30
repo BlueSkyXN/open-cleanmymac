@@ -458,8 +458,8 @@ Analyze 的既有参数、JSON schema v2、`--top` 显示截断和 critical 执�
 |---|---|
 | `analyze PATH --save-snapshot --yes` | 重新计量并保存。首次建立基线，以后同时报告与前一次的差异。遇到新的目录身份或不同规则时明确提示本次无法比较，当前完整计量可作为新基线。 |
 | `analyze PATH --compare latest` | 实时计量并与最新快照比较，亦可用编号替换 `latest`。全屏按 `V` 看明细，`R` 仍与打开时的同一快照比较。下钻后只比较本次会话看过的层级。 |
-| `analyze PATH --list-snapshots` | 最新在前，列出编号、本地时间、项目数和已测容量。 |
-| `analyze PATH --diff BEFORE AFTER` | 依时间先后给出两个编号，第二个可用 `latest`。与列出历史一样，只读本机记录，即使原目录已离线也能查询。 |
+| `analyze PATH --list-snapshots` | 最新在前，列出编号、本地时间、项目数和已测容量。保存和列表的文本摘要区分未测、部分计量、跳过与实测零字节。 |
+| `analyze PATH --diff BEFORE AFTER` | 依时间先后给出两个不同编号，第二个可用 `latest`。解析后指向同一份快照时返回 1 和 `changes.available=false`。两次独立计量即使显示在同一秒也能比较。只读本机记录，原目录离线时仍可查询。 |
 
 四种操作互斥，均拒绝 `--select`。仅保存需要并接受 `--yes`。保存、列表和历史对比输出一次性文本或 JSON。实时比较也支持 `--interactive`、`--line-interactive` 和 `--no-interactive`。只有实时计量和保存才接受扫描规则。相同目录按规范化绝对路径匹配，比较时再核对所在卷、目录身份、创建时间和实际忽略/保护规则。卷重新挂载或目录替换后可能需要建立新基线。
 
@@ -468,6 +468,8 @@ Analyze 的既有参数、JSON schema v2、`--top` 显示截断和 critical 执�
 快照时间取自开始枚举目录的时刻。并发保存时，如果已有快照的计量时间不早于本次，拒绝本次写入，保留较新的基线。扫描时按目录身份排除历史目录的大小写别名，受影响的上级项目按部分计量处理。区分大小写的卷上，名称近似的独立目录仍参与计量。
 
 记录包含一级名称、计量时间、已分配字节、卷可用空间、计量覆盖状态、文件身份和硬链接归属。根路径、规则和跳过的名称使用摘要匹配。记录不含文件正文、进程、清理选择或执行权限。权限和校验用于保护本机记录及发现损坏，不提供加密。`--redact-paths` 仅脱敏 JSON 输出，不改变本机记录。
+
+两次计量中跳过的一级项目按名称摘要去重，只计入一次 `skipped_count`。两端都没有明细的项目不生成 `rows`。没有可比项但有跳过项时 `net_bytes=null`，两个空目录读数仍得出 0。有可比项时，增减和净变化只汇总这些项目。一级文件的设备号和 inode 出现在另一端的硬链接记录中时，单列归属变化。子目录内的单链接文件没有独立身份记录，不按容量推断对应关系。
 
 新选项的 JSON 仍用 schema v2。`mode` 分别为 `snapshot-save`、`snapshot-compare`、`snapshot-list`、`snapshot-diff`。列表返回 `snapshots`；其余报告使用 `saved`、`baseline`、`snapshot` 和 `changes`。首次保存时 `changes=null`，无法比较时 `available=false` 并说明原因。可比较时提供 `growth_bytes`、`decrease_bytes`、`net_bytes`、`volume_free_delta_bytes` 和逐项 `rows`，未能比较的行有 `reason` 且 `delta_bytes=null`。读取失败或比较不可用返回 1，参数冲突返回 2。保存完成时 `saved=true`、`complete=true`，即使与前次不可比较也返回 0。
 
