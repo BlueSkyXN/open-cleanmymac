@@ -181,6 +181,28 @@ class SnapshotTests(unittest.TestCase):
             scan.assert_not_called()
             rules.assert_not_called()
 
+    def test_snapshot_redaction_keeps_literal_equals_paths_distinct(self):
+        before = self.save()["snapshot"]["snapshot_id"]
+        names = ("a=~", "b=~", "control")
+        for i, name in enumerate(names, 1):
+            (self.root / name).write_bytes(b"x" * (8192 * i))
+        self.save()
+        for args in (("--diff", before, "latest"), ("--compare", before)):
+            with self.subTest(mode=args[0]):
+                plain = self.invoke(*args)["changes"]
+                hidden = self.invoke(*args, "--redact-paths")
+                changes = hidden["changes"]
+                self.assertCountEqual([Path(row["path"]).name for row in plain["rows"]], names)
+                refs = [row["path"] for row in changes["rows"]]
+                self.assertEqual(len(refs), len(names))
+                self.assertEqual(len(set(refs)), len(names))
+                self.assertNotIn(hidden["root"], refs)
+                for ref in refs:
+                    self.assertRegex(ref, r"^path:\d{4,}$")
+                self.assertEqual(changes["net_bytes"], plain["net_bytes"])
+                self.assertNotIn(str(self.home), json.dumps(hidden))
+                self.assertNotIn("=~", json.dumps(hidden))
+
     def test_persistent_data_excludes_private_rules_omissions_and_action_metadata(self):
         (self.root / "never-record").write_bytes(b"private")
         (self.root / "ignored-link").symlink_to(self.target)
